@@ -1,11 +1,5 @@
 'use server';
 
-import Anthropic from '@anthropic-ai/sdk';
-
-const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY,
-});
-
 export type LineItem = {
   category: 'materials' | 'labor';
   description: string;
@@ -21,67 +15,23 @@ export type EstimateResult = {
 };
 
 export async function generateEstimate(
-  photos: string[],
   transcript: string,
   textNotes: string
 ): Promise<{ estimate?: EstimateResult; error?: string }> {
-  const jobDescription = [
-    transcript && `Voice: ${transcript}`,
-    textNotes && `Notes: ${textNotes}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  // DIAGNOSTIC: hardcoded response, no API call
+  // If this works, the server action runs fine and the issue is with Anthropic
+  console.log('generateEstimate called', { transcript: transcript?.slice(0, 50), textNotes });
 
-  if (!jobDescription && photos.length === 0) {
-    return { error: 'No job information provided' };
-  }
-
-  const content: Anthropic.Messages.MessageParam['content'] = [];
-
-  for (const photo of photos.slice(0, 4)) {
-    const base64Data = photo.split(',')[1];
-    const mediaType = photo.startsWith('data:image/png')
-      ? 'image/png'
-      : ('image/jpeg' as const);
-    content.push({
-      type: 'image',
-      source: { type: 'base64', media_type: mediaType, data: base64Data },
-    });
-  }
-
-  content.push({
-    type: 'text',
-    text: `Job info:\n${jobDescription || 'See photos above'}
-
-Generate a contractor estimate as JSON only. No preamble. No markdown. Schema:
-{"project_summary":"one sentence","line_items":[{"category":"materials","description":"short label","quantity":1,"unit":"sqft","unit_cost":0.00}],"notes":"optional caveats"}
-
-Rules:
-- 5-10 line items max
-- Descriptions under 8 words
-- Realistic US contractor pricing
-- Output raw JSON only — no backticks, no explanation`,
-  });
-
-  try {
-    const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 1000,
-      messages: [{ role: 'user', content }],
-    });
-
-    const raw = response.content
-      .filter((b): b is Anthropic.Messages.TextBlock => b.type === 'text')
-      .map((b) => b.text)
-      .join('');
-
-    const clean = raw.replace(/```json|```/g, '').trim();
-    const estimate = JSON.parse(clean) as EstimateResult;
-
-    return { estimate };
-  } catch (err) {
-    console.error('Claude error:', err);
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    return { error: `Estimate generation failed: ${message}` };
-  }
+  return {
+    estimate: {
+      project_summary: 'DIAGNOSTIC — server action is working',
+      line_items: [
+        { category: 'materials', description: 'AC blower motor replacement', quantity: 1, unit: 'ea', unit_cost: 185.00 },
+        { category: 'materials', description: 'Capacitor (run/start)', quantity: 1, unit: 'ea', unit_cost: 45.00 },
+        { category: 'labor', description: 'Diagnosis and motor swap', quantity: 2, unit: 'hr', unit_cost: 95.00 },
+        { category: 'labor', description: 'System test and cleanup', quantity: 0.5, unit: 'hr', unit_cost: 95.00 },
+      ],
+      notes: 'Pricing assumes standard residential AC unit. Parts may vary by brand.',
+    },
+  };
 }
