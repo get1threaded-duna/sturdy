@@ -1,3 +1,4 @@
+cat > app/page.tsx << 'PAGE_EOF'
 'use client';
 
 import { useState, useRef } from 'react';
@@ -19,7 +20,6 @@ export default function Home() {
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // --- Photo handling ---
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     const remainingSlots = 4 - photos.length;
@@ -41,7 +41,6 @@ export default function Home() {
     });
   };
 
-  // --- Voice recording ---
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -60,7 +59,6 @@ export default function Home() {
         setAudioBlob(blob);
         stream.getTracks().forEach((t) => t.stop());
 
-        // Auto-transcribe as soon as recording stops
         setIsTranscribing(true);
         setTranscribeError(null);
         setTranscript('');
@@ -119,18 +117,12 @@ export default function Home() {
     return `${m}:${sec.toString().padStart(2, '0')}`;
   };
 
-  // --- Submit ---
   const canSubmit =
     !isRecording &&
     !isTranscribing &&
     (photos.length > 0 || transcript.length > 0 || textNotes.trim().length > 0);
 
   const handleGenerate = () => {
-    console.log('Generate triggered', {
-      photoCount: photos.length,
-      transcript,
-      textNotes,
-    });
     alert(
       `Captured:\n• ${photos.length} photo(s)\n• Voice: ${transcript || '(none)'}\n• Notes: ${textNotes || '(none)'}\n\nBlock 3 wires this to Claude.`
     );
@@ -148,7 +140,6 @@ export default function Home() {
       </header>
 
       <div className="max-w-md mx-auto px-6 pt-6 space-y-6">
-        {/* Photos */}
         <section>
           <label className="block text-sm font-medium text-zinc-300 mb-2">
             Photos <span className="text-zinc-500">({photos.length}/4)</span>
@@ -190,7 +181,6 @@ export default function Home() {
           )}
         </section>
 
-        {/* Voice */}
         <section>
           <label className="block text-sm font-medium text-zinc-300 mb-2">
             Voice note
@@ -247,7 +237,6 @@ export default function Home() {
           )}
         </section>
 
-        {/* Text notes */}
         <section>
           <label className="block text-sm font-medium text-zinc-300 mb-2">
             Notes <span className="text-zinc-500">(optional)</span>
@@ -276,3 +265,4 @@ export default function Home() {
     </main>
   );
 }
+PAGE_EOF
