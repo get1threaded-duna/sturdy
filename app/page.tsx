@@ -2,16 +2,39 @@
 
 import { useState, useRef } from 'react';
 import { transcribeAudio } from './actions/transcribe';
-import { generateEstimate, EstimateResult, LineItem } from './actions/generate-estimate';
 
 type Photo = { file: File; preview: string };
 
-const toBase64 = (file: File): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
+type LineItem = {
+  category: 'materials' | 'labor';
+  description: string;
+  quantity: number;
+  unit: string;
+  unit_cost: number;
+};
+
+type EstimateResult = {
+  project_summary: string;
+  line_items: LineItem[];
+  notes: string;
+};
+
+// Compress image to max 1024px and 80% JPEG quality before sending to server
+// Prevents 413 Payload Too Large on Vercel serverless functions
+const compressImage = (file: File, maxPx = 1024): Promise<string> =>
+  new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, maxPx / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.8));
+    };
+    img.src = url;
   });
 
 export default function Home() {
@@ -115,8 +138,12 @@ export default function Home() {
     setEstimate(null);
 
     try {
-      const base64Photos = await Promise.all(photos.map((p) => toBase64(p.file)));
-      const result = await generateEstimate(base64Photos, transcript, textNotes);
+      const res = await fetch('/api/generate-estimate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transcript, textNotes }),
+      });
+      const result = await res.json();
       if (result.estimate) setEstimate(result.estimate);
       else setGenerateError(result.error || 'Something went wrong');
     } catch {
