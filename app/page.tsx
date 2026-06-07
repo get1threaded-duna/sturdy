@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef } from 'react';
+import { transcribeAudio } from './actions/transcribe';
 
 type Photo = { file: File; preview: string };
 
@@ -9,6 +10,9 @@ export default function Home() {
   const [isRecording, setIsRecording] = useState(false);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [recordingDuration, setRecordingDuration] = useState(0);
+  const [transcript, setTranscript] = useState('');
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcribeError, setTranscribeError] = useState<string | null>(null);
   const [textNotes, setTextNotes] = useState('');
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -41,17 +45,42 @@ export default function Home() {
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : 'audio/mp4';
+      const recorder = new MediaRecorder(stream, { mimeType });
       chunksRef.current = [];
 
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
 
-      recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+      recorder.onstop = async () => {
+        const blob = new Blob(chunksRef.current, { type: mimeType });
         setAudioBlob(blob);
         stream.getTracks().forEach((t) => t.stop());
+
+        // Auto-transcribe as soon as recording stops
+        setIsTranscribing(true);
+        setTranscribeError(null);
+        setTranscript('');
+
+        const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+        const formData = new FormData();
+        formData.append('audio', blob, `recording.${ext}`);
+
+        try {
+          const result = await transcribeAudio(formData);
+          if (result.text) {
+            setTranscript(result.text);
+          } else {
+            setTranscribeError(result.error || 'Transcription failed');
+          }
+        } catch (err) {
+          setTranscribeError('Network error. Try again.');
+        } finally {
+          setIsTranscribing(false);
+        }
       };
 
       recorder.start();
@@ -79,6 +108,8 @@ export default function Home() {
 
   const clearAudio = () => {
     setAudioBlob(null);
+    setTranscript('');
+    setTranscribeError(null);
     setRecordingDuration(0);
   };
 
@@ -90,17 +121,18 @@ export default function Home() {
 
   // --- Submit ---
   const canSubmit =
-    !isRecording && (photos.length > 0 || audioBlob !== null || textNotes.trim().length > 0);
+    !isRecording &&
+    !isTranscribing &&
+    (photos.length > 0 || transcript.length > 0 || textNotes.trim().length > 0);
 
   const handleGenerate = () => {
     console.log('Generate triggered', {
       photoCount: photos.length,
-      hasAudio: !!audioBlob,
-      audioDuration: recordingDuration,
+      transcript,
       textNotes,
     });
     alert(
-      `Captured:\n• ${photos.length} photo(s)\n• ${audioBlob ? `${formatDuration(recordingDuration)} voice note` : 'no voice'}\n• ${textNotes ? 'text notes' : 'no text'}\n\nBlock 2 wires this to Whisper + Claude.`
+      `Captured:\n• ${photos.length} photo(s)\n• Voice: ${transcript || '(none)'}\n• Notes: ${textNotes || '(none)'}\n\nBlock 3 wires this to Claude.`
     );
   };
 
@@ -116,6 +148,7 @@ export default function Home() {
       </header>
 
       <div className="max-w-md mx-auto px-6 pt-6 space-y-6">
+        {/* Photos */}
         <section>
           <label className="block text-sm font-medium text-zinc-300 mb-2">
             Photos <span className="text-zinc-500">({photos.length}/4)</span>
@@ -149,7 +182,6 @@ export default function Home() {
               <input
                 type="file"
                 accept="image/*"
-                capture="environment"
                 multiple
                 onChange={handlePhotoSelect}
                 className="hidden"
@@ -158,12 +190,13 @@ export default function Home() {
           )}
         </section>
 
+        {/* Voice */}
         <section>
           <label className="block text-sm font-medium text-zinc-300 mb-2">
             Voice note
           </label>
 
-          {!audioBlob && !isRecording && (
+          {!audioBlob && !isRecording && !isTranscribing && (
             <button
               onClick={startRecording}
               className="flex items-center justify-center w-full min-h-14 py-4 bg-zinc-900 border border-zinc-800 rounded-xl text-zinc-300 font-medium active:bg-zinc-800 transition"
@@ -183,11 +216,27 @@ export default function Home() {
             </button>
           )}
 
-          {audioBlob && !isRecording && (
-            <div className="flex items-center justify-between w-full min-h-14 py-4 px-4 bg-zinc-900 border border-zinc-800 rounded-xl">
-              <span className="text-zinc-300">
-                ✓ Recorded {formatDuration(recordingDuration)}
-              </span>
+          {isTranscribing && (
+            <div className="flex items-center justify-center w-full min-h-14 py-4 bg-zinc-900 border border-zinc-800 rounded-xl text-zinc-300">
+              <span className="mr-2 inline-block w-4 h-4 border-2 border-zinc-500 border-t-zinc-300 rounded-full animate-spin" />
+              Transcribing...
+            </div>
+          )}
+
+          {audioBlob && !isRecording && !isTranscribing && (
+            <div className="space-y-2">
+              {transcript && (
+                <div className="p-4 bg-zinc-900 border border-zinc-800 rounded-xl">
+                  <p className="text-zinc-300 text-sm leading-relaxed">
+                    "{transcript}"
+                  </p>
+                </div>
+              )}
+              {transcribeError && (
+                <div className="p-4 bg-red-950/40 border border-red-900 rounded-xl">
+                  <p className="text-red-300 text-sm">{transcribeError}</p>
+                </div>
+              )}
               <button
                 onClick={clearAudio}
                 className="text-zinc-500 text-sm underline"
@@ -198,6 +247,7 @@ export default function Home() {
           )}
         </section>
 
+        {/* Text notes */}
         <section>
           <label className="block text-sm font-medium text-zinc-300 mb-2">
             Notes <span className="text-zinc-500">(optional)</span>
