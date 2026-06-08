@@ -3,24 +3,30 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "FORGE — Estimates in your pocket",
-  description: "Photos in. Branded quote out. Before you leave the job site.",
+  description: "Voice-to-quote in under 90 seconds. Built for contractors.",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
-  themeColor: "#09090b",
+  themeColor: "#080A0D",
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className="antialiased">{children}</body>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Barlow:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body className="antialiased" style={{ fontFamily: "'Barlow', sans-serif", margin: 0 }}>
+        {children}
+      </body>
     </html>
   );
 }
