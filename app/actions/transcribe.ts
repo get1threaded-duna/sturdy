@@ -16,7 +16,7 @@ export async function transcribeAudio(
     return { error: 'No audio file provided' };
   }
 
-  if (audioFile.size < 1000) {
+  if (audioFile.size < 100) {
     return { error: 'Recording too short. Try again.' };
   }
 
