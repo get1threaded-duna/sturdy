@@ -3,10 +3,12 @@
 import { useState, useRef, useEffect } from 'react';
 import jsPDF from 'jspdf';
 
+// ── Types ────────────────────────────────────────────────────────────────────
 type Photo = { file: File; preview: string };
 type LineItem = { category: 'materials' | 'labor'; description: string; quantity: number; unit: string; unit_cost: number };
 type EstimateResult = { project_summary: string; line_items: LineItem[]; notes: string };
 
+// ── Design tokens ────────────────────────────────────────────────────────────
 const C = {
   bg: '#080A0D', surf: '#111620', elev: '#1A2030', border: '#1E2530',
   blue: '#4A90D9', orange: '#C05621', orangeDim: 'rgba(192,86,33,0.12)',
@@ -15,22 +17,50 @@ const C = {
 };
 const F = { display: "'Bebas Neue', sans-serif", body: "'Barlow', sans-serif", mono: "'DM Mono', monospace" };
 
+// ── Helpers ──────────────────────────────────────────────────────────────────
 const compressImage = (file: File, maxPx = 1024): Promise<string> =>
-  new Promise((resolve) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
+  new Promise(resolve => {
+    const img = new Image(); const url = URL.createObjectURL(file);
     img.onload = () => {
       const s = Math.min(1, maxPx / Math.max(img.width, img.height));
       const c = document.createElement('canvas');
       c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
       c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg', 0.8));
-    };
-    img.src = url;
+      URL.revokeObjectURL(url); resolve(c.toDataURL('image/jpeg', 0.8));
+    }; img.src = url;
   });
 
-// ── Shared UI primitives ─────────────────────────────────────────────────────
+const haptic = (ms = 8) => { try { (navigator as any).vibrate?.(ms); } catch {} };
+
+// ── PressButton ──────────────────────────────────────────────────────────────
+function PressButton({ children, style, disabled, onClick, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  const [p, setP] = useState(false);
+  return (
+    <button {...props} disabled={disabled} onClick={onClick}
+      onPointerDown={() => { if (!disabled) { setP(true); haptic(); } }}
+      onPointerUp={() => setP(false)} onPointerLeave={() => setP(false)} onPointerCancel={() => setP(false)}
+      style={{ ...style, transform: p && !disabled ? 'scale(0.96)' : 'scale(1)', opacity: p && !disabled ? 0.82 : 1,
+        transition: 'transform 0.1s cubic-bezier(0.25,0.46,0.45,0.94), opacity 0.1s ease, background 0.15s ease',
+        WebkitTapHighlightColor: 'transparent', userSelect: 'none' }}>
+      {children}
+    </button>
+  );
+}
+
+// ── Label with press state ───────────────────────────────────────────────────
+function PressLabel({ children, style, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) {
+  const [p, setP] = useState(false);
+  return (
+    <label {...props} onPointerDown={() => { setP(true); haptic(); }}
+      onPointerUp={() => setP(false)} onPointerLeave={() => setP(false)}
+      style={{ ...style, transform: p ? 'scale(0.97)' : 'scale(1)', opacity: p ? 0.82 : 1,
+        transition: 'transform 0.1s ease, opacity 0.1s ease', WebkitTapHighlightColor: 'transparent', userSelect: 'none' }}>
+      {children}
+    </label>
+  );
+}
+
+// ── Shared UI ────────────────────────────────────────────────────────────────
 const Label = ({ children }: { children: React.ReactNode }) => (
   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
     <div style={{ width: 2, height: 10, background: C.blue, borderRadius: 1 }} />
@@ -41,9 +71,23 @@ const Label = ({ children }: { children: React.ReactNode }) => (
 const Dots = ({ total, active }: { total: number; active: number }) => (
   <div style={{ display: 'flex', gap: 6, justifyContent: 'center', marginBottom: 14 }}>
     {Array.from({ length: total }).map((_, i) => (
-      <div key={i} style={{ height: 6, width: i === active ? 18 : 6, borderRadius: 3, background: i === active ? C.orange : '#CCC', transition: 'all .2s' }} />
+      <div key={i} style={{ height: 6, width: i === active ? 18 : 6, borderRadius: 3, background: i === active ? C.orange : '#CCC', transition: 'all .25s ease' }} />
     ))}
   </div>
+);
+
+// ── Global styles (animations + press states) ────────────────────────────────
+const GlobalStyles = () => (
+  <style>{`
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes staggerIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }
+    @keyframes popIn { 0% { transform: scale(0.95); opacity: 0.6; } 60% { transform: scale(1.02); } 100% { transform: scale(1); opacity: 1; } }
+    @keyframes recPulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+    @keyframes waveBar { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(1.9)} }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    * { -webkit-tap-highlight-color: transparent; }
+  `}</style>
 );
 
 // ── Main component ────────────────────────────────────────────────────────────
@@ -53,6 +97,17 @@ export default function Home() {
   const [step, setStep] = useState(0);
   useEffect(() => { setOnboarded(!!localStorage.getItem('forge_onboarded')); }, []);
   const completeOnboarding = () => { localStorage.setItem('forge_onboarded', 'true'); setOnboarded(true); };
+
+  // Keyboard height tracking
+  const [kbH, setKbH] = useState(0);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const handler = () => setKbH(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    vv.addEventListener('resize', handler);
+    vv.addEventListener('scroll', handler);
+    return () => { vv.removeEventListener('resize', handler); vv.removeEventListener('scroll', handler); };
+  }, []);
 
   // Capture states
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -68,22 +123,33 @@ export default function Home() {
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [markup, setMarkup] = useState(30);
   const [customerName, setCustomerName] = useState('');
+  const [btnActive, setBtnActive] = useState(false);
 
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
+  const canSubmit = !isRecording && !isTranscribing && !isGenerating &&
+    (photos.length > 0 || transcript.length > 0 || textNotes.trim().length > 0);
+
+  // Pop animation when generate button becomes available
+  useEffect(() => {
+    if (canSubmit) { setBtnActive(false); requestAnimationFrame(() => setBtnActive(true)); }
+    else setBtnActive(false);
+  }, [canSubmit]);
+
+  // ── Photo handlers ──────────────────────────────────────────────────────────
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    const newPhotos: Photo[] = files.slice(0, 4 - photos.length).map(f => ({ file: f, preview: URL.createObjectURL(f) }));
-    setPhotos(prev => [...prev, ...newPhotos]);
-    e.target.value = '';
+    const np: Photo[] = files.slice(0, 4 - photos.length).map(f => ({ file: f, preview: URL.createObjectURL(f) }));
+    setPhotos(prev => [...prev, ...np]); e.target.value = '';
   };
   const removePhoto = (i: number) => setPhotos(prev => { URL.revokeObjectURL(prev[i].preview); return prev.filter((_, j) => j !== i); });
 
+  // ── Voice handlers ──────────────────────────────────────────────────────────
   const startRecording = async () => {
+    haptic(12);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -92,11 +158,9 @@ export default function Home() {
       recorder.onstop = async () => {
         const mt = recorder.mimeType || 'audio/mp4';
         const blob = new Blob(chunksRef.current, { type: mt });
-        setAudioBlob(blob);
-        stream.getTracks().forEach(t => t.stop());
+        setAudioBlob(blob); stream.getTracks().forEach(t => t.stop());
         setIsTranscribing(true); setTranscribeError(null); setTranscript('');
-        const fd = new FormData();
-        fd.append('audio', blob, `rec.${mt.includes('webm') ? 'webm' : 'm4a'}`);
+        const fd = new FormData(); fd.append('audio', blob, `rec.${mt.includes('webm') ? 'webm' : 'm4a'}`);
         try {
           const res = await fetch('/api/transcribe', { method: 'POST', body: fd });
           const r = await res.json();
@@ -104,17 +168,20 @@ export default function Home() {
         } catch { setTranscribeError('Network error. Try again.'); }
         finally { setIsTranscribing(false); }
       };
-      recorder.start();
-      recRef.current = recorder;
-      setIsRecording(true); setRecDur(0);
+      recorder.start(); recRef.current = recorder; setIsRecording(true); setRecDur(0);
       timerRef.current = setInterval(() => setRecDur(d => d + 1), 1000);
     } catch { alert('Mic access required.'); }
   };
-  const stopRecording = () => { recRef.current?.stop(); setIsRecording(false); if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; } };
+  const stopRecording = () => {
+    haptic(6);
+    recRef.current?.stop(); setIsRecording(false);
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+  };
   const clearAudio = () => { setAudioBlob(null); setTranscript(''); setTranscribeError(null); setRecDur(0); };
 
+  // ── Estimate handler ────────────────────────────────────────────────────────
   const handleGenerate = async () => {
-    setIsGenerating(true); setGenerateError(null); setEstimate(null);
+    haptic(14); setIsGenerating(true); setGenerateError(null); setEstimate(null);
     try {
       const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes }) });
       const r = await res.json();
@@ -132,9 +199,10 @@ export default function Home() {
   const withMarkup = (cost: number) => cost * (1 + markup / 100);
   const subtotal = estimate ? estimate.line_items.reduce((s, i) => s + i.quantity * i.unit_cost, 0) : 0;
   const total = withMarkup(subtotal);
-  const canSubmit = !isRecording && !isTranscribing && !isGenerating && (photos.length > 0 || transcript.length > 0 || textNotes.trim().length > 0);
 
+  // ── PDF generator ────────────────────────────────────────────────────────────
   const generatePDF = () => {
+    haptic(10);
     if (!estimate) return;
     const doc = new jsPDF(); const W = doc.internal.pageSize.getWidth();
     doc.setFont('helvetica', 'bold'); doc.setFontSize(24); doc.text('FORGE', 20, 22);
@@ -142,26 +210,21 @@ export default function Home() {
     doc.text(new Date().toLocaleDateString(), W - 20, 18, { align: 'right' });
     if (customerName) doc.text(customerName, W - 20, 25, { align: 'right' });
     doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, 29, W - 20, 29);
-    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold');
-    doc.text('PROJECT', 22, 38);
+    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('PROJECT', 22, 38);
     doc.setTextColor(80); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
     doc.text(doc.splitTextToSize(estimate.project_summary, W - 40), 22, 45);
     let y = 60;
-    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold');
-    doc.text('LINE ITEMS', 22, y); y += 4;
+    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('LINE ITEMS', 22, y); y += 4;
     doc.setDrawColor(220); doc.setLineWidth(0.3); doc.line(20, y, W - 20, y); y += 5;
     doc.setFont('helvetica', 'normal'); doc.setTextColor(40);
     for (const item of estimate.line_items) {
       const lt = withMarkup(item.quantity * item.unit_cost);
       const lines = doc.splitTextToSize(item.description, 95);
       doc.setFontSize(9); doc.text(lines, 22, y);
-      doc.setTextColor(130); doc.setFontSize(8);
-      doc.text(`${item.quantity} ${item.unit}`, 125, y);
-      doc.text(`$${item.unit_cost.toFixed(2)}`, 148, y);
-      doc.setTextColor(40); doc.setFontSize(9);
-      doc.text(`$${lt.toFixed(2)}`, W - 20, y, { align: 'right' });
-      const rh = lines.length > 1 ? 13 : 9;
-      y += rh; doc.setDrawColor(240); doc.setLineWidth(0.2); doc.line(20, y, W - 20, y); y += 4;
+      doc.setTextColor(130); doc.setFontSize(8); doc.text(`${item.quantity} ${item.unit}`, 125, y); doc.text(`$${item.unit_cost.toFixed(2)}`, 148, y);
+      doc.setTextColor(40); doc.setFontSize(9); doc.text(`$${lt.toFixed(2)}`, W - 20, y, { align: 'right' });
+      const rh = lines.length > 1 ? 13 : 9; y += rh;
+      doc.setDrawColor(240); doc.setLineWidth(0.2); doc.line(20, y, W - 20, y); y += 4;
       if (y > 252) { doc.addPage(); y = 20; }
     }
     y += 3; doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, y, W - 20, y); y += 8;
@@ -180,7 +243,8 @@ export default function Home() {
   // ── Loading guard ──────────────────────────────────────────────────────────
   if (onboarded === null) return (
     <main style={{ background: C.bg, minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <span style={{ fontFamily: F.display, fontSize: 32, letterSpacing: 4, color: C.blue }}>FORGE</span>
+      <GlobalStyles />
+      <span style={{ fontFamily: F.display, fontSize: 32, letterSpacing: 4, color: C.blue, animation: 'fadeUp 0.4s ease' }}>FORGE</span>
     </main>
   );
 
@@ -189,14 +253,9 @@ export default function Home() {
     const isSplash = step === 0;
     return (
       <main style={{ background: isSplash ? '#070A0E' : C.lightBg, minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-        <style>{`
-          @keyframes waveBar { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(1.9)} }
-          @keyframes recPulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
-        `}</style>
-
-        {/* SPLASH */}
+        <GlobalStyles />
         {step === 0 && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', padding: '60px 24px 36px' }}>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', padding: '60px 24px 36px', animation: 'fadeUp 0.5s ease' }}>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 20 }}>
               <div style={{ width: 110, height: 110, borderRadius: 22, background: '#0D1520', border: '1.5px solid #1E3A5F', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 60px rgba(74,144,217,0.25), 0 0 120px rgba(74,144,217,0.1)' }}>
                 <span style={{ fontFamily: F.display, fontSize: 18, letterSpacing: 4, color: C.blue }}>FORGE</span>
@@ -207,43 +266,30 @@ export default function Home() {
               </div>
             </div>
             <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <button onClick={() => setStep(1)} style={{ width: '100%', padding: '16px', background: C.orange, border: 'none', borderRadius: 14, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: '#F5EEE8', cursor: 'pointer' }}>GET STARTED →</button>
-              <button onClick={completeOnboarding} style={{ background: 'none', border: 'none', color: '#333', fontSize: 12, cursor: 'pointer', padding: 4, fontFamily: F.body }}>Skip intro</button>
+              <PressButton onClick={() => setStep(1)} style={{ width: '100%', padding: '16px', background: C.orange, border: 'none', borderRadius: 14, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: '#F5EEE8', cursor: 'pointer' }}>GET STARTED →</PressButton>
+              <PressButton onClick={completeOnboarding} style={{ background: 'none', border: 'none', color: '#333', fontSize: 12, cursor: 'pointer', padding: 4, fontFamily: F.body }}>Skip intro</PressButton>
             </div>
           </div>
         )}
-
-        {/* SLIDE WRAPPER */}
         {step > 0 && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '18px 18px 26px', justifyContent: 'space-between' }}>
-            {/* Card */}
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '18px 18px 26px', justifyContent: 'space-between', animation: 'slideUp 0.35s cubic-bezier(0.16,1,0.3,1)' }}>
             <div style={{ background: '#fff', borderRadius: 20, flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', marginBottom: 18, boxShadow: '0 2px 12px rgba(0,0,0,0.06)' }}>
-
-              {/* SLIDE 1 VISUAL — Photo */}
               {step === 1 && (
                 <div style={{ flex: 1, background: '#EEF4F8', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, position: 'relative', minHeight: 240 }}>
                   <div style={{ position: 'absolute', top: 12, right: 12, background: C.orange, color: '#fff', fontFamily: F.mono, fontSize: 9, padding: '3px 7px', borderRadius: 4, letterSpacing: 1 }}>3 PHOTOS</div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7, width: '100%' }}>
-                    {[0,1,2].map(i => (
-                      <div key={i} style={{ aspectRatio: '1', background: 'linear-gradient(135deg,#1A2535,#2A3D58)', borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <span style={{ fontSize: 22, color: C.blue }}>📷</span>
-                      </div>
-                    ))}
+                    {[0,1,2].map(i => <div key={i} style={{ aspectRatio: '1', background: 'linear-gradient(135deg,#1A2535,#2A3D58)', borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', animation: `popIn 0.3s ease ${i*0.08}s both` }}><span style={{ fontSize: 22, color: C.blue }}>📷</span></div>)}
                     <div style={{ aspectRatio: '1', border: '1.5px dashed #DDE', borderRadius: 9 }} />
-                    <div style={{ gridColumn: 'span 2', background: C.orange, borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12px', gap: 7 }}>
+                    <div style={{ gridColumn: 'span 2', background: C.orange, borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12, gap: 7 }}>
                       <span style={{ fontSize: 13, color: '#F5EEE8', fontFamily: F.body, fontWeight: 600, letterSpacing: 1 }}>📷 ADD PHOTOS</span>
                     </div>
                   </div>
                 </div>
               )}
-
-              {/* SLIDE 2 VISUAL — Voice */}
               {step === 2 && (
                 <div style={{ flex: 1, background: '#0A0C10', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, padding: 24, minHeight: 240 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 56 }}>
-                    {[14,28,44,52,38,56,48,44,36,52,56,40,24,14].map((h, i) => (
-                      <div key={i} style={{ width: 3, height: h, borderRadius: 2, background: C.blue, animation: `waveBar 1s ease-in-out infinite`, animationDelay: `${i * 0.08}s` }} />
-                    ))}
+                    {[14,28,44,52,38,56,48,44,36,52,56,40,24,14].map((h,i) => <div key={i} style={{ width: 3, height: h, borderRadius: 2, background: C.blue, animation: `waveBar 1s ease-in-out infinite`, animationDelay: `${i*0.08}s` }} />)}
                   </div>
                   <div style={{ background: C.orange, borderRadius: 50, padding: '7px 16px', display: 'flex', alignItems: 'center', gap: 7 }}>
                     <div style={{ width: 7, height: 7, background: '#F5EEE8', borderRadius: '50%', animation: 'recPulse 1s infinite' }} />
@@ -252,13 +298,11 @@ export default function Home() {
                   <p style={{ fontFamily: F.body, fontSize: 11, color: '#4A5260', textAlign: 'center', maxWidth: 200, lineHeight: 1.6, fontStyle: 'italic', margin: 0 }}>"Replacing the condenser fan motor... capacitors didn't help... need parts and labor priced out..."</p>
                 </div>
               )}
-
-              {/* SLIDE 3 VISUAL — Estimate */}
               {step === 3 && (
                 <div style={{ flex: 1, background: '#070A0E', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 8, padding: '18px 16px', minHeight: 240 }}>
                   <div style={{ background: '#0A0C10', border: `1px solid ${C.border}`, borderRadius: 12, padding: '12px 14px' }}>
                     {[['Diagnostic and service call','$174.15'],['Fan motor replacement','$256.50'],['Condenser fan motor (1/4 HP)','$384.75'],['Dual run capacitor','$60.75'],['System test and startup','$87.75']].map(([l,v],i) => (
-                      <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: i < 4 ? `1px solid ${C.border}` : 'none' }}>
+                      <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: i < 4 ? `1px solid ${C.border}` : 'none', animation: `staggerIn 0.25s ease ${i*0.06}s both` }}>
                         <span style={{ fontSize: 10, color: '#566' }}>{l}</span>
                         <span style={{ fontFamily: F.mono, fontSize: 10, color: '#C8D0D8' }}>{v}</span>
                       </div>
@@ -279,8 +323,6 @@ export default function Home() {
                   </div>
                 </div>
               )}
-
-              {/* SLIDE 4 VISUAL — PDF */}
               {step === 4 && (
                 <div style={{ flex: 1, background: '#F7F8FA', display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 8, padding: '18px 16px', minHeight: 240 }}>
                   <div style={{ background: '#EEF6FF', border: '1px solid #DDEEFF', borderRadius: 6, padding: '6px 10px', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
@@ -295,11 +337,7 @@ export default function Home() {
                         <div style={{ fontFamily: F.mono, fontSize: 9, color: '#555', marginTop: 2 }}>Johnson Residence</div>
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 5 }}>
-                      <div style={{ width: 2, height: 9, background: C.blue, borderRadius: 1 }} />
-                      <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.blue }}>Line Items</span>
-                    </div>
-                    {[['Diagnostic and service call','$174.15'],['Fan motor replacement labor','$256.50'],['Condenser fan motor','$384.75'],['Dual run capacitor','$60.75'],['System test and startup','$87.75']].map(([l,v],i,arr) => (
+                    {[['Diagnostic and service call','$174.15'],['Fan motor replacement','$256.50'],['Condenser fan motor','$384.75'],['Dual run capacitor','$60.75'],['System test and startup','$87.75']].map(([l,v],i,arr) => (
                       <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', borderBottom: i < arr.length-1 ? '1px solid #F5F5F5' : 'none' }}>
                         <span style={{ fontSize: 10, color: '#333' }}>{l}</span>
                         <span style={{ fontFamily: F.mono, fontSize: 10, color: '#111' }}>{v}</span>
@@ -313,8 +351,6 @@ export default function Home() {
                   </div>
                 </div>
               )}
-
-              {/* Slide text */}
               <div style={{ padding: '18px 20px 20px', borderTop: '1px solid #F0F0F0' }}>
                 {step === 1 && <><p style={{ fontFamily: F.body, fontSize: 20, fontWeight: 700, color: '#0A0C10', margin: '0 0 5px' }}>Photograph the job</p><p style={{ fontSize: 13, color: '#888', lineHeight: 1.55, margin: 0 }}>Snap up to 4 photos from your camera or gallery. FORGE reads the site so you don't have to type it.</p></>}
                 {step === 2 && <><p style={{ fontFamily: F.body, fontSize: 20, fontWeight: 700, color: '#0A0C10', margin: '0 0 5px' }}>Describe it out loud</p><p style={{ fontSize: 13, color: '#888', lineHeight: 1.55, margin: 0 }}>Talk through the job naturally. FORGE transcribes every word and turns trade language into a structured estimate.</p></>}
@@ -322,12 +358,10 @@ export default function Home() {
                 {step === 4 && <><p style={{ fontFamily: F.body, fontSize: 20, fontWeight: 700, color: '#0A0C10', margin: '0 0 5px' }}>Your customer gets this</p><p style={{ fontSize: 13, color: '#888', lineHeight: 1.55, margin: 0 }}>A clean, branded PDF — no markup percentages, no AI mentions. Just a professional quote they'll trust.</p></>}
               </div>
             </div>
-
             <Dots total={4} active={step - 1} />
-
             {step < 4
-              ? <button onClick={() => setStep(s => s + 1)} style={{ padding: '12px 32px', background: '#0A0C10', border: 'none', borderRadius: 50, fontFamily: F.body, fontSize: 14, fontWeight: 500, color: '#fff', cursor: 'pointer', display: 'block', margin: '0 auto' }}>Next</button>
-              : <button onClick={completeOnboarding} style={{ padding: '14px 44px', background: C.orange, border: 'none', borderRadius: 50, fontFamily: F.display, fontSize: 18, letterSpacing: 2, color: '#F5EEE8', cursor: 'pointer', display: 'block', margin: '0 auto' }}>START ESTIMATING →</button>
+              ? <PressButton onClick={() => setStep(s => s + 1)} style={{ padding: '12px 32px', background: '#0A0C10', border: 'none', borderRadius: 50, fontFamily: F.body, fontSize: 14, fontWeight: 500, color: '#fff', cursor: 'pointer', display: 'block', margin: '0 auto' }}>Next</PressButton>
+              : <PressButton onClick={completeOnboarding} style={{ padding: '14px 44px', background: C.orange, border: 'none', borderRadius: 50, fontFamily: F.display, fontSize: 18, letterSpacing: 2, color: '#F5EEE8', cursor: 'pointer', display: 'block', margin: '0 auto' }}>START ESTIMATING →</PressButton>
             }
           </div>
         )}
@@ -337,29 +371,29 @@ export default function Home() {
 
   // ── Estimate view ──────────────────────────────────────────────────────────
   if (estimate) return (
-    <main style={{ background: C.bg, color: C.text, minHeight: '100vh', paddingBottom: 100, fontFamily: F.body }}>
-      <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.85)', backdropFilter: 'blur(12px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px' }}>
+    <main style={{ background: C.bg, color: C.text, minHeight: '100vh', paddingBottom: 100, fontFamily: F.body, animation: 'slideUp 0.35s cubic-bezier(0.16,1,0.3,1)' }}>
+      <GlobalStyles />
+      <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.9)', backdropFilter: 'blur(12px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px' }}>
         <div style={{ maxWidth: 480, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <button onClick={resetAll} style={{ background: 'none', border: 'none', color: C.faint, fontSize: 11, fontFamily: F.mono, letterSpacing: 2, textTransform: 'uppercase', cursor: 'pointer' }}>← NEW JOB</button>
+          <PressButton onClick={resetAll} style={{ background: 'none', border: 'none', color: C.faint, fontSize: 11, fontFamily: F.mono, letterSpacing: 2, textTransform: 'uppercase' as const, cursor: 'pointer', padding: '4px 8px' }}>← NEW JOB</PressButton>
           <span style={{ fontFamily: F.display, fontSize: 22, letterSpacing: 2, color: C.text }}>FORGE</span>
           <span style={{ fontFamily: F.mono, fontSize: 10, color: C.blue, letterSpacing: 2 }}>ESTIMATE</span>
         </div>
       </header>
-
       <div style={{ maxWidth: 480, margin: '0 auto', padding: '20px 20px 0' }}>
-        <div style={{ background: C.surf, borderLeft: `2px solid ${C.orange}`, borderRadius: '0 10px 10px 0', padding: '12px 14px', fontSize: 13, color: C.muted, lineHeight: 1.5, marginBottom: 20 }}>
+        <div style={{ background: C.surf, borderLeft: `2px solid ${C.orange}`, borderRadius: '0 10px 10px 0', padding: '12px 14px', fontSize: 13, color: C.muted, lineHeight: 1.5, marginBottom: 20, animation: 'fadeUp 0.3s ease 0.05s both' }}>
           {estimate.project_summary}
         </div>
-
-        <div style={{ marginBottom: 20 }}>
+        <div style={{ marginBottom: 20, animation: 'fadeUp 0.3s ease 0.1s both' }}>
           <Label>Customer</Label>
-          <input type="text" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Name — appears on PDF" style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 13, fontFamily: F.body, padding: '11px 14px', outline: 'none', boxSizing: 'border-box' as const }} onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
+          <input type="text" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Name — appears on PDF"
+            style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 13, fontFamily: F.body, padding: '11px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
+            onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
         </div>
-
-        <div style={{ marginBottom: 4 }}>
+        <div style={{ marginBottom: 4, animation: 'fadeUp 0.3s ease 0.15s both' }}>
           <Label>Line Items</Label>
           {estimate.line_items.map((item, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', padding: '10px 0', borderBottom: `1px solid ${C.elev}` }}>
+            <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', padding: '10px 0', borderBottom: `1px solid ${C.elev}`, animation: `staggerIn 0.25s ease ${0.2 + i * 0.05}s both` }}>
               <div style={{ flex: 1, marginRight: 12 }}>
                 <p style={{ fontSize: 13, color: '#C8D0D8', margin: '0 0 3px' }}>{item.description}</p>
                 <p style={{ fontFamily: F.mono, fontSize: 11, color: C.faint, margin: 0 }}>{item.quantity} {item.unit} × ${item.unit_cost.toFixed(2)}</p>
@@ -371,10 +405,8 @@ export default function Home() {
             </div>
           ))}
         </div>
-
-        <div style={{ height: 1, background: C.elev, margin: '20px 0' }} />
-
-        <div style={{ marginBottom: 20 }}>
+        <div style={{ height: 1, background: C.elev, margin: '20px 0', animation: 'fadeUp 0.3s ease 0.35s both' }} />
+        <div style={{ marginBottom: 20, animation: 'fadeUp 0.3s ease 0.4s both' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
             <span style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.faint }}>Profit markup</span>
             <span style={{ fontFamily: F.mono, fontSize: 14, color: C.orange }}>{markup}%</span>
@@ -384,14 +416,12 @@ export default function Home() {
             <span style={{ fontSize: 10, color: C.faint }}>0%</span><span style={{ fontSize: 10, color: C.faint }}>100%</span>
           </div>
         </div>
-
         {estimate.notes && (
-          <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, padding: '10px 12px', marginBottom: 20 }}>
+          <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, padding: '10px 12px', marginBottom: 20, animation: 'fadeUp 0.3s ease 0.45s both' }}>
             <p style={{ fontSize: 11, color: C.faint, margin: 0, lineHeight: 1.5 }}>{estimate.notes}</p>
           </div>
         )}
-
-        <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '16px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+        <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '16px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, animation: 'fadeUp 0.3s ease 0.5s both' }}>
           <div>
             <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, textTransform: 'uppercase' as const, color: C.faint, marginBottom: 3 }}>Total</div>
             <div style={{ fontFamily: F.mono, fontSize: 10, color: C.border }}>includes {markup}% on ${subtotal.toFixed(2)}</div>
@@ -399,12 +429,11 @@ export default function Home() {
           <span style={{ fontFamily: F.display, fontSize: 44, color: C.orange, letterSpacing: 1, lineHeight: 1 }}>${Math.round(total).toLocaleString()}</span>
         </div>
       </div>
-
-      <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(12px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px' }}>
+      <div style={{ position: 'fixed', bottom: kbH, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(12px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px', transition: 'bottom 0.25s ease' }}>
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
-          <button onClick={generatePDF} style={{ width: '100%', padding: '16px', background: 'none', border: `1px solid ${C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: C.orange, cursor: 'pointer', transition: 'all .15s' }} onMouseEnter={e => { (e.target as HTMLElement).style.background = C.orange; (e.target as HTMLElement).style.color = '#F5EEE8'; }} onMouseLeave={e => { (e.target as HTMLElement).style.background = 'none'; (e.target as HTMLElement).style.color = C.orange; }}>
+          <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: 'none', border: `1px solid ${C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: C.orange, cursor: 'pointer' }}>
             GENERATE PDF →
-          </button>
+          </PressButton>
         </div>
       </div>
     </main>
@@ -413,95 +442,96 @@ export default function Home() {
   // ── Capture view ────────────────────────────────────────────────────────────
   return (
     <main style={{ background: C.bg, color: C.text, minHeight: '100vh', paddingBottom: 100, fontFamily: F.body }}>
-      <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.85)', backdropFilter: 'blur(12px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px' }}>
+      <GlobalStyles />
+      <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.9)', backdropFilter: 'blur(12px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px', animation: 'fadeUp 0.3s ease' }}>
         <div style={{ maxWidth: 480, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span style={{ fontFamily: F.display, fontSize: 26, letterSpacing: 2, color: C.text }}>FORGE</span>
           <span style={{ fontFamily: F.mono, fontSize: 10, color: C.blue, letterSpacing: 2 }}>CAPTURE</span>
         </div>
       </header>
-
       <div style={{ maxWidth: 480, margin: '0 auto', padding: '22px 20px 0' }}>
-
         {/* Photos */}
-        <div style={{ marginBottom: 22 }}>
+        <div style={{ marginBottom: 22, animation: 'fadeUp 0.35s ease 0.08s both' }}>
           <Label>Photos ({photos.length}/4)</Label>
           {photos.length > 0 && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 8 }}>
               {photos.map((p, i) => (
-                <div key={i} style={{ position: 'relative', aspectRatio: '1' }}>
+                <div key={i} style={{ position: 'relative', aspectRatio: '1', animation: 'popIn 0.25s ease' }}>
                   <img src={p.preview} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8, border: `1px solid ${C.border}` }} />
-                  <button onClick={() => removePhoto(i)} style={{ position: 'absolute', top: -4, right: -4, width: 20, height: 20, background: C.elev, border: `1px solid ${C.border}`, borderRadius: '50%', color: C.muted, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>×</button>
+                  <PressButton onClick={() => removePhoto(i)} style={{ position: 'absolute', top: -4, right: -4, width: 20, height: 20, background: C.elev, border: `1px solid ${C.border}`, borderRadius: '50%', color: C.muted, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>×</PressButton>
                 </div>
               ))}
             </div>
           )}
           {photos.length < 4 && (
-            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, padding: '14px 20px', background: C.surf, border: `1px dashed ${C.border}`, borderRadius: 10, color: C.muted, fontSize: 13, cursor: 'pointer', boxSizing: 'border-box' as const }}>
+            <PressLabel style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, padding: '14px 20px', background: C.surf, border: `1px dashed ${C.border}`, borderRadius: 10, color: C.muted, fontSize: 13, cursor: 'pointer', boxSizing: 'border-box' as const }}>
               <span style={{ marginRight: 8 }}>📷</span>
               {photos.length === 0 ? 'Add photos' : 'Add more'}
               <input type="file" accept="image/*" multiple onChange={handlePhotoSelect} style={{ display: 'none' }} />
-            </label>
+            </PressLabel>
           )}
         </div>
-
         {/* Voice */}
-        <div style={{ marginBottom: 22 }}>
+        <div style={{ marginBottom: 22, animation: 'fadeUp 0.35s ease 0.16s both' }}>
           <Label>Voice note</Label>
           {!audioBlob && !isRecording && !isTranscribing && (
-            <button onClick={startRecording} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, padding: 14, background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, color: C.muted, fontSize: 13, fontFamily: F.body, cursor: 'pointer' }}>
+            <PressButton onClick={startRecording} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, padding: 14, background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, color: C.muted, fontSize: 13, fontFamily: F.body, cursor: 'pointer' }}>
               <span style={{ marginRight: 8 }}>🎙️</span>Start recording
-            </button>
+            </PressButton>
           )}
           {isRecording && (
-            <button onClick={stopRecording} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, padding: 14, background: C.orange, border: 'none', borderRadius: 10, color: '#F5EEE8', fontSize: 13, fontFamily: F.body, cursor: 'pointer' }}>
+            <PressButton onClick={stopRecording} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, padding: 14, background: C.orange, border: 'none', borderRadius: 10, color: '#F5EEE8', fontSize: 13, fontFamily: F.body, cursor: 'pointer' }}>
               <span style={{ marginRight: 8, width: 8, height: 8, background: '#F5EEE8', borderRadius: '50%', display: 'inline-block', animation: 'recPulse 1s infinite' }} />
               Recording {fmt(recDur)} — tap to stop
-            </button>
+            </PressButton>
           )}
           {isTranscribing && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, color: C.muted, gap: 10 }}>
               <div style={{ width: 16, height: 16, border: `2px solid ${C.faint}`, borderTop: `2px solid ${C.blue}`, borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-              <style>{`@keyframes spin{to{transform:rotate(360deg)}} @keyframes recPulse{0%,100%{opacity:1}50%{opacity:0.3}}`}</style>
               Transcribing...
             </div>
           )}
           {audioBlob && !isRecording && !isTranscribing && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {transcript && (
-                <div style={{ background: C.surf, borderLeft: `2px solid ${C.blue}`, borderRadius: '0 8px 8px 0', padding: '10px 14px' }}>
+                <div style={{ background: C.surf, borderLeft: `2px solid ${C.blue}`, borderRadius: '0 8px 8px 0', padding: '10px 14px', animation: 'fadeUp 0.3s ease' }}>
                   <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: 0, fontStyle: 'italic' }}>"{transcript}"</p>
                 </div>
               )}
               {transcribeError && (
-                <div style={{ background: 'rgba(192,86,33,0.08)', border: `1px solid ${C.orange}`, borderRadius: 8, padding: '10px 14px' }}>
+                <div style={{ background: 'rgba(192,86,33,0.08)', border: `1px solid ${C.orange}`, borderRadius: 8, padding: '10px 14px', animation: 'fadeUp 0.25s ease' }}>
                   <p style={{ fontSize: 13, color: C.orange, margin: 0 }}>{transcribeError}</p>
                 </div>
               )}
-              <button onClick={clearAudio} style={{ background: 'none', border: 'none', color: C.faint, fontSize: 12, cursor: 'pointer', fontFamily: F.mono, letterSpacing: 1, padding: '2px 0', textAlign: 'left', textDecoration: 'underline' }}>Re-record</button>
+              <PressButton onClick={clearAudio} style={{ background: 'none', border: 'none', color: C.faint, fontSize: 12, cursor: 'pointer', fontFamily: F.mono, letterSpacing: 1, padding: '2px 0', textAlign: 'left' as const, textDecoration: 'underline' }}>Re-record</PressButton>
             </div>
           )}
         </div>
-
         {/* Notes */}
-        <div style={{ marginBottom: 22 }}>
+        <div style={{ marginBottom: 22, animation: 'fadeUp 0.35s ease 0.24s both' }}>
           <Label>Notes <span style={{ color: C.faint, textTransform: 'lowercase', letterSpacing: 0, fontSize: 11, fontFamily: F.body }}>(optional)</span></Label>
-          <textarea value={textNotes} onChange={e => setTextNotes(e.target.value)} placeholder="Anything the voice note missed..." rows={3} style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, color: C.text, fontSize: 13, fontFamily: F.body, padding: '12px 14px', outline: 'none', resize: 'none', boxSizing: 'border-box' as const }} onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
+          <textarea value={textNotes} onChange={e => setTextNotes(e.target.value)} placeholder="Anything the voice note missed..." rows={3}
+            style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, color: C.text, fontSize: 13, fontFamily: F.body, padding: '12px 14px', outline: 'none', resize: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
+            onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
         </div>
-
         {generateError && (
-          <div style={{ background: 'rgba(192,86,33,0.08)', border: `1px solid ${C.orange}`, borderRadius: 8, padding: '10px 14px', marginBottom: 16 }}>
+          <div style={{ background: 'rgba(192,86,33,0.08)', border: `1px solid ${C.orange}`, borderRadius: 8, padding: '10px 14px', marginBottom: 16, animation: 'fadeUp 0.25s ease' }}>
             <p style={{ fontSize: 13, color: C.orange, margin: 0 }}>{generateError}</p>
           </div>
         )}
       </div>
-
-      <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(12px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px' }}>
+      {/* Fixed bottom — floats above keyboard */}
+      <div style={{ position: 'fixed', bottom: kbH, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(12px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px', transition: 'bottom 0.25s cubic-bezier(0.16,1,0.3,1)' }}>
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
-          <button onClick={handleGenerate} disabled={!canSubmit} style={{ width: '100%', padding: '16px', background: canSubmit ? C.orange : C.elev, border: 'none', borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: canSubmit ? '#F5EEE8' : C.faint, cursor: canSubmit ? 'pointer' : 'not-allowed', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-            {isGenerating ? (
-              <><div style={{ width: 16, height: 16, border: `2px solid ${C.faint}`, borderTop: '2px solid #F5EEE8', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />GENERATING...</>
-            ) : 'GENERATE ESTIMATE →'}
-          </button>
+          <div style={{ animation: btnActive ? 'popIn 0.3s ease' : 'none' }} key={String(canSubmit)}>
+            <PressButton onClick={handleGenerate} disabled={!canSubmit}
+              style={{ width: '100%', padding: '16px', background: canSubmit ? C.orange : C.elev, border: 'none', borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: canSubmit ? '#F5EEE8' : C.faint, cursor: canSubmit ? 'pointer' : 'not-allowed', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+              {isGenerating
+                ? <><div style={{ width: 16, height: 16, border: `2px solid ${C.faint}`, borderTop: '2px solid #F5EEE8', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />GENERATING...</>
+                : 'GENERATE ESTIMATE →'
+              }
+            </PressButton>
+          </div>
         </div>
       </div>
     </main>
