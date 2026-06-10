@@ -11,6 +11,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   themeColor: "#080A0D",
+  // resizes-visual: fixed elements float above keyboard on iOS 15+
+  interactiveWidget: "resizes-visual",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
