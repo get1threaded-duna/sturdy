@@ -103,6 +103,8 @@ const GlobalStyles = () => (
     @keyframes waveBar { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(1.9)} }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes shimmer { 0% { opacity: 0.4; } 50% { opacity: 1; } 100% { opacity: 0.4; } }
+    * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
     button, label, input, textarea, [role="button"] {
       touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
@@ -115,7 +117,9 @@ const GlobalStyles = () => (
 export default function Home() {
   const [onboarded, setOnboarded] = useState<boolean | null>(null);
   const [step, setStep] = useState(0);
+  const [splashIn, setSplashIn] = useState(false);
   useEffect(() => { setOnboarded(!!localStorage.getItem('forge_onboarded')); }, []);
+  useEffect(() => { if (onboarded === false && step === 0) { const t = setTimeout(() => setSplashIn(true), 60); return () => clearTimeout(t); } }, [onboarded, step]);
   const completeOnboarding = () => { localStorage.setItem('forge_onboarded', 'true'); setOnboarded(true); };
 
   // Keyboard height — fixed calculation: innerHeight minus visual viewport height
@@ -274,21 +278,21 @@ export default function Home() {
     <main style={{ background: step === 0 ? '#070A0E' : C.lightBg, minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <GlobalStyles />
 
-      {/* SPLASH — cinematic staggered entrance */}
+      {/* SPLASH — React-state-driven transitions (reliable on iOS) */}
       {step === 0 && (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', padding: '64px 28px 40px' }}>
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 0 }}>
-            {/* Animated glow ring */}
-            <div style={{ width: 120, height: 120, borderRadius: 26, background: 'linear-gradient(145deg, #0D1828, #0A1020)', border: '1px solid #1E3A5F', display: 'flex', alignItems: 'center', justifyContent: 'center', animation: 'logoIn 0.7s cubic-bezier(0.16,1,0.3,1), glowBreathe 4s ease-in-out 1s infinite', marginBottom: 32 }}>
+            {/* Glow ring */}
+            <div style={{ width: 120, height: 120, borderRadius: 26, background: 'linear-gradient(145deg, #0D1828, #0A1020)', border: '1px solid #1E3A5F', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 32, animation: 'glowBreathe 4s ease-in-out 0.8s infinite', opacity: splashIn ? 1 : 0, transform: splashIn ? 'scale(1)' : 'scale(0.6)', transition: 'opacity 0.5s ease, transform 0.6s cubic-bezier(0.16,1,0.3,1)' }}>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
                 <span style={{ fontFamily: F.display, fontSize: 22, letterSpacing: 5, color: C.blue, lineHeight: 1 }}>FORGE</span>
                 <div style={{ width: 28, height: 2, background: `linear-gradient(90deg, transparent, ${C.blue}, transparent)`, borderRadius: 1 }} />
               </div>
             </div>
-            <p style={{ fontFamily: F.display, fontSize: 46, letterSpacing: 3, color: C.text, textAlign: 'center', lineHeight: 1, margin: '0 0 14px', animation: 'fadeUp 0.6s cubic-bezier(0.16,1,0.3,1) 0.2s both' }}>ESTIMATE<br />ANYTHING</p>
-            <p style={{ fontSize: 15, color: '#566a7a', textAlign: 'center', lineHeight: 1.65, maxWidth: 270, margin: 0, animation: 'fadeUp 0.6s ease 0.38s both' }}>Voice-to-quote in under 90 seconds.<br />Built for contractors on the job site.</p>
+            <p style={{ fontFamily: F.display, fontSize: 46, letterSpacing: 3, color: C.text, textAlign: 'center', lineHeight: 1, margin: '0 0 14px', opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(36px)', transition: 'opacity 0.55s ease 0.18s, transform 0.6s cubic-bezier(0.16,1,0.3,1) 0.18s' }}>ESTIMATE<br />ANYTHING</p>
+            <p style={{ fontSize: 15, color: '#566a7a', textAlign: 'center', lineHeight: 1.65, maxWidth: 270, margin: 0, opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(24px)', transition: 'opacity 0.5s ease 0.34s, transform 0.55s ease 0.34s' }}>Voice-to-quote in under 90 seconds.<br />Built for contractors on the job site.</p>
           </div>
-          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10, animation: 'fadeUp 0.5s ease 0.55s both' }}>
+          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10, opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(20px)', transition: 'opacity 0.45s ease 0.52s, transform 0.5s ease 0.52s' }}>
             <PressButton onClick={() => setStep(1)} style={{ width: '100%', padding: '17px', background: C.orange, border: 'none', borderRadius: 14, fontFamily: F.display, fontSize: 22, letterSpacing: 3, color: '#F5EEE8' }}>GET STARTED →</PressButton>
             <PressButton onClick={completeOnboarding} style={{ background: 'none', border: 'none', color: '#3A4A58', fontSize: 12, padding: 4, fontFamily: F.body }}>Skip intro</PressButton>
           </div>
