@@ -161,6 +161,25 @@ export default function Home() {
   const [markup, setMarkup] = useState(30);
   const [customerName, setCustomerName] = useState('');
 
+  // ── Rate card (the FORGE brain) — stored in localStorage, no backend yet ───
+  const [showSettings, setShowSettings] = useState(false);
+  const [rateCard, setRateCard] = useState({
+    businessName: '', zip: '', standardRate: '', specialtyRate: '',
+    serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
+  });
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('forge_ratecard');
+      if (saved) { const r = JSON.parse(saved); setRateCard(r); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); }
+    } catch {}
+  }, []);
+  const saveRateCard = () => {
+    localStorage.setItem('forge_ratecard', JSON.stringify(rateCard));
+    if (rateCard.defaultMarkup) setMarkup(Number(rateCard.defaultMarkup));
+    haptic(12); setShowSettings(false);
+  };
+  const rcSet = (k: string, v: string) => setRateCard(prev => ({ ...prev, [k]: v }));
+
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -210,7 +229,16 @@ export default function Home() {
   const handleGenerate = async () => {
     haptic(14); setIsGenerating(true); setGenerateError(null); setEstimate(null);
     try {
-      const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes }) });
+      const rcPayload = {
+        businessName: rateCard.businessName || undefined,
+        zip: rateCard.zip || undefined,
+        standardRate: rateCard.standardRate ? Number(rateCard.standardRate) : undefined,
+        specialtyRate: rateCard.specialtyRate ? Number(rateCard.specialtyRate) : undefined,
+        serviceCallMin: rateCard.serviceCallMin ? Number(rateCard.serviceCallMin) : undefined,
+        roundTo: rateCard.roundTo ? Number(rateCard.roundTo) : undefined,
+        outputFormat: rateCard.outputFormat,
+      };
+      const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes, rateCard: rcPayload }) });
       const r = await res.json();
       if (r.estimate) setEstimate(r.estimate); else setGenerateError(r.error || 'Something went wrong');
     } catch { setGenerateError('Network error. Try again.'); }
@@ -496,10 +524,79 @@ export default function Home() {
   return (
     <main style={{ background: C.bg, color: C.text, minHeight: '100vh', paddingBottom: 100, fontFamily: F.body }}>
       <GlobalStyles />
+
+      {/* ── SETTINGS / RATE CARD OVERLAY ──────────────────────────────────────── */}
+      {showSettings && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 50, background: C.bg, overflowY: 'auto', animation: 'slideUp 0.3s cubic-bezier(0.16,1,0.3,1)' }}>
+          <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.92)', backdropFilter: 'blur(14px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px' }}>
+            <div style={{ maxWidth: 480, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <PressButton onClick={() => setShowSettings(false)} style={{ background: 'none', border: 'none', color: C.faint, fontSize: 11, fontFamily: F.mono, letterSpacing: 2, textTransform: 'uppercase' as const, padding: '6px 8px' }}>← BACK</PressButton>
+              <span style={{ fontFamily: F.display, fontSize: 22, letterSpacing: 2, color: C.text }}>MY RATES</span>
+              <span style={{ width: 40 }} />
+            </div>
+          </header>
+          <div style={{ maxWidth: 480, margin: '0 auto', padding: '22px 20px 40px' }}>
+            <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: '0 0 24px' }}>Set these once. Every estimate FORGE builds will use <span style={{ color: C.text }}>your prices, your market, your format</span> — instead of generic averages. This is what makes a quote look like you wrote it.</p>
+
+            {([
+              ['businessName', 'Business name', 'No Worries Home Improvements', 'text'],
+              ['zip', 'ZIP code', '22309', 'number'],
+              ['standardRate', 'Standard labor rate ($/hr)', '65', 'number'],
+              ['specialtyRate', 'Specialty rate ($/hr) — optional', '95', 'number'],
+              ['serviceCallMin', 'Service call minimum ($)', '125', 'number'],
+              ['defaultMarkup', 'Default markup (%)', '30', 'number'],
+            ] as const).map(([key, label, ph, type]) => (
+              <div key={key} style={{ marginBottom: 18 }}>
+                <Label>{label}</Label>
+                <input type={type} inputMode={type === 'number' ? 'decimal' : 'text'} value={(rateCard as any)[key]} onChange={e => rcSet(key, e.target.value)} placeholder={ph}
+                  style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 14, fontFamily: type === 'number' ? F.mono : F.body, padding: '12px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
+                  onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
+              </div>
+            ))}
+
+            {/* Rounding */}
+            <div style={{ marginBottom: 18 }}>
+              <Label>Round line totals to</Label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {['0', '5', '25', '50'].map(v => (
+                  <PressButton key={v} onClick={() => rcSet('roundTo', v)} style={{ flex: 1, padding: '11px 0', background: rateCard.roundTo === v ? C.blueDim : C.surf, border: `1px solid ${rateCard.roundTo === v ? C.blue : C.border}`, borderRadius: 8, color: rateCard.roundTo === v ? C.blue : C.muted, fontFamily: F.mono, fontSize: 13 }}>{v === '0' ? 'None' : `$${v}`}</PressButton>
+                ))}
+              </div>
+            </div>
+
+            {/* Output format — the structural lever */}
+            <div style={{ marginBottom: 28 }}>
+              <Label>Estimate format</Label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {([
+                  ['scope_grouped', 'Scope-grouped', 'Bundle work into named scopes with one price each — how most pros quote. Reads clean to customers.'],
+                  ['itemized', 'Itemized', 'Every material and labor task as its own line. More granular, more lines.'],
+                ] as const).map(([v, title, desc]) => (
+                  <PressButton key={v} onClick={() => rcSet('outputFormat', v)} style={{ textAlign: 'left' as const, padding: '14px', background: rateCard.outputFormat === v ? C.orangeDim : C.surf, border: `1px solid ${rateCard.outputFormat === v ? C.orange : C.border}`, borderRadius: 10, display: 'block' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <div style={{ width: 14, height: 14, borderRadius: '50%', border: `2px solid ${rateCard.outputFormat === v ? C.orange : C.faint}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        {rateCard.outputFormat === v && <div style={{ width: 6, height: 6, borderRadius: '50%', background: C.orange }} />}
+                      </div>
+                      <span style={{ fontFamily: F.body, fontSize: 14, fontWeight: 600, color: rateCard.outputFormat === v ? C.orange : C.text }}>{title}</span>
+                    </div>
+                    <p style={{ fontSize: 12, color: C.muted, lineHeight: 1.5, margin: '0 0 0 22px' }}>{desc}</p>
+                  </PressButton>
+                ))}
+              </div>
+            </div>
+
+            <PressButton onClick={saveRateCard} style={{ width: '100%', padding: '16px', background: C.orange, border: 'none', borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: '#F5EEE8' }}>SAVE MY RATES →</PressButton>
+          </div>
+        </div>
+      )}
+
       <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.92)', backdropFilter: 'blur(14px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px', animation: 'fadeUp 0.3s ease' }}>
         <div style={{ maxWidth: 480, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span style={{ fontFamily: F.display, fontSize: 26, letterSpacing: 2, color: C.text }}>FORGE</span>
-          <span style={{ fontFamily: F.mono, fontSize: 10, color: C.blue, letterSpacing: 2 }}>CAPTURE</span>
+          <PressButton onClick={() => { haptic(); setShowSettings(true); }} style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px' }}>
+            <span style={{ fontFamily: F.mono, fontSize: 10, color: rateCard.standardRate ? C.orange : C.blue, letterSpacing: 2 }}>{rateCard.standardRate ? 'MY RATES' : 'SET RATES'}</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={rateCard.standardRate ? C.orange : C.blue} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </PressButton>
         </div>
       </header>
       <div style={{ maxWidth: 480, margin: '0 auto', padding: '22px 20px 0' }}>

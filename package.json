@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.102.0",
+    "expo": "^56.0.11",
     "jspdf": "^4.2.1",
     "next": "16.2.7",
     "openai": "^6.42.0",
