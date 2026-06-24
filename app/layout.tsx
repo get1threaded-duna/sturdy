@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FORGE — Estimates in your pocket",
+  title: "Sturdy — Estimates in your pocket",
   description: "Voice-to-quote in under 90 seconds. Built for contractors.",
 };
 
