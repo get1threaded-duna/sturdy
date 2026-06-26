@@ -164,7 +164,7 @@ export default function Home() {
   // ── Rate card (the Sturdy brain) — stored in localStorage, no backend yet ───
   const [showSettings, setShowSettings] = useState(false);
   const [rateCard, setRateCard] = useState({
-    businessName: '', zip: '', standardRate: '', specialtyRate: '',
+    businessName: '', phone: '', email: '', zip: '', standardRate: '', specialtyRate: '',
     serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
   });
   useEffect(() => {
@@ -258,38 +258,52 @@ export default function Home() {
   const generatePDF = () => {
     haptic(10); if (!estimate) return;
     const doc = new jsPDF(); const W = doc.internal.pageSize.getWidth();
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(24); doc.text('STURDY', 20, 22);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(150);
-    doc.text(new Date().toLocaleDateString(), W - 20, 18, { align: 'right' });
-    if (customerName) doc.text(customerName, W - 20, 25, { align: 'right' });
-    doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, 29, W - 20, 29);
-    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('PROJECT', 22, 38);
+    // ── Header: the contractor's business is the brand, not ours ──
+    const biz = (rateCard.businessName || 'STURDY').toUpperCase();
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(20); doc.text(biz, 20, 20);
+    const contact = [rateCard.phone, rateCard.email, rateCard.zip && `ZIP ${rateCard.zip}`].filter(Boolean).join('   ·   ');
+    if (contact) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130); doc.text(contact, 20, 26); }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(74, 144, 217); doc.text('ESTIMATE', W - 20, 18, { align: 'right' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
+    const estNo = '#' + new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    doc.text(`${estNo}   ${new Date().toLocaleDateString()}`, W - 20, 24, { align: 'right' });
+    if (customerName) doc.text(`Prepared for: ${customerName}`, W - 20, 29, { align: 'right' });
+    doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, 33, W - 20, 33);
+
+    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SUMMARY', 22, 42);
     doc.setTextColor(80); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-    doc.text(doc.splitTextToSize(estimate.project_summary, W - 40), 22, 45);
-    let y = 60;
-    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('LINE ITEMS', 22, y); y += 4;
-    doc.setDrawColor(220); doc.setLineWidth(0.3); doc.line(20, y, W - 20, y); y += 5;
-    doc.setFont('helvetica', 'normal'); doc.setTextColor(40);
+    const sum = doc.splitTextToSize(estimate.project_summary, W - 40);
+    doc.text(sum, 22, 48);
+    let y = 48 + sum.length * 5 + 8;
+    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SCOPE OF WORK', 22, y); y += 4;
+    doc.setDrawColor(220); doc.setLineWidth(0.3); doc.line(20, y, W - 20, y); y += 6;
     for (const item of estimate.line_items) {
       const lt = withMarkup(item.quantity * item.unit_cost);
-      const lines = doc.splitTextToSize(item.description, 95);
-      doc.setFontSize(9); doc.text(lines, 22, y);
-      doc.setTextColor(130); doc.setFontSize(8); doc.text(`${item.quantity} ${item.unit}`, 125, y); doc.text(`$${item.unit_cost.toFixed(2)}`, 148, y);
-      doc.setTextColor(40); doc.setFontSize(9); doc.text(`$${lt.toFixed(2)}`, W - 20, y, { align: 'right' });
-      const rh = lines.length > 1 ? 13 : 9; y += rh;
-      doc.setDrawColor(240); doc.setLineWidth(0.2); doc.line(20, y, W - 20, y); y += 4;
-      if (y > 252) { doc.addPage(); y = 20; }
+      const lines = doc.splitTextToSize(item.description, 135);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(40); doc.text(lines, 22, y);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(`$${lt.toFixed(2)}`, W - 20, y, { align: 'right' });
+      y += Math.max(lines.length * 4.6, 7) + 4;
+      doc.setDrawColor(240); doc.setLineWidth(0.2); doc.line(20, y - 2, W - 20, y - 2);
+      if (y > 248) { doc.addPage(); y = 24; }
     }
-    y += 3; doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, y, W - 20, y); y += 8;
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(30);
-    doc.text('Total', 22, y); doc.text(`$${total.toFixed(2)}`, W - 20, y, { align: 'right' });
+    y += 2; doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, y, W - 20, y); y += 9;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(30);
+    doc.text('Total Estimate', 22, y); doc.text(`$${total.toFixed(2)}`, W - 20, y, { align: 'right' });
+    y += 6; doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
+    doc.text('Valid for 30 days from the date above.', 22, y);
     if (estimate.notes) {
-      y += 14; doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150);
-      doc.text(doc.splitTextToSize(`Note: ${estimate.notes}`, W - 40), 22, y);
+      y += 11; doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150);
+      const nl = doc.splitTextToSize(`Note: ${estimate.notes}`, W - 40);
+      doc.text(nl, 22, y); y += nl.length * 4;
     }
+    y += 16; if (y > 250) { doc.addPage(); y = 30; }
+    doc.setDrawColor(170); doc.setLineWidth(0.4); doc.line(22, y, 95, y); doc.line(118, y, W - 20, y);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
+    doc.text('Approved by (signature)', 22, y + 4); doc.text('Date', 118, y + 4);
+
     const H = doc.internal.pageSize.getHeight();
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(190);
-    doc.text('ESTIMATE BY STURDY · NOT A FINAL INVOICE', W / 2, H - 10, { align: 'center' });
+    doc.text('This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
     window.open(URL.createObjectURL(doc.output('blob')), '_blank');
   };
 
@@ -347,8 +361,9 @@ export default function Home() {
                       { bg: 'linear-gradient(135deg, #1E2E20, #0D1A0E)', label: 'Ductwork' },
                       { bg: 'linear-gradient(135deg, #2A1A0A, #1A0E05)', label: 'Wiring' },
                     ].map((p, i) => (
-                      <div key={i} style={{ aspectRatio: '1', background: p.bg, borderRadius: 10, border: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column' as const, alignItems: 'center', justifyContent: 'flex-end', padding: '0 0 6px', overflow: 'hidden', animation: `popIn 0.3s ease ${i*0.1}s both` }}>
-                        <span style={{ fontFamily: F.mono, fontSize: 7, color: 'rgba(255,255,255,0.4)', letterSpacing: 1 }}>{p.label}</span>
+                      <div key={i} style={{ aspectRatio: '1', background: p.bg, borderRadius: 10, border: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column' as const, alignItems: 'center', justifyContent: 'center', padding: 6, overflow: 'hidden', position: 'relative' as const, animation: `popIn 0.3s ease ${i*0.1}s both` }}>
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="M21 15.5l-4.5-4.5L5 21.5"/></svg>
+                        <span style={{ fontFamily: F.mono, fontSize: 7, color: 'rgba(255,255,255,0.55)', letterSpacing: 1, position: 'absolute' as const, bottom: 6 }}>{p.label}</span>
                       </div>
                     ))}
                   </div>
@@ -474,7 +489,7 @@ export default function Home() {
             onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
         </div>
         <div style={{ marginBottom: 4, animation: 'fadeUp 0.3s ease 0.15s both' }}>
-          <Label>Line Items</Label>
+          <Label>Scope of Work</Label>
           {estimate.line_items.map((item, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', padding: '10px 0', borderBottom: `1px solid ${C.elev}`, animation: `staggerIn 0.25s ease ${0.2 + i * 0.05}s both` }}>
               <div style={{ flex: 1, marginRight: 12 }}>
@@ -540,6 +555,8 @@ export default function Home() {
 
             {([
               ['businessName', 'Business name', 'No Worries Home Improvements', 'text'],
+              ['phone', 'Phone — appears on your estimate', '(703) 555-0142', 'text'],
+              ['email', 'Email — appears on your estimate', 'you@noworries.com', 'text'],
               ['zip', 'ZIP code', '22309', 'number'],
               ['standardRate', 'Standard labor rate ($/hr)', '65', 'number'],
               ['specialtyRate', 'Specialty rate ($/hr) — optional', '95', 'number'],
