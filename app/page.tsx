@@ -116,9 +116,29 @@ const GlobalStyles = () => (
 // ── Main component ────────────────────────────────────────────────────────────
 export default function Home() {
   const [onboarded, setOnboarded] = useState<boolean | null>(null);
+  const [showReturnFlash, setShowReturnFlash] = useState(false);
+  const [returnFlashOut, setReturnFlashOut] = useState(false);
+  const [quoteCount, setQuoteCount] = useState(0);
+  const [countDisplay, setCountDisplay] = useState(0);
   const [step, setStep] = useState(0);
   const [splashIn, setSplashIn] = useState(false);
-  useEffect(() => { setOnboarded(!!localStorage.getItem('forge_onboarded')); }, []);
+  useEffect(() => {
+    const alreadyOnboarded = !!localStorage.getItem('forge_onboarded');
+    const savedCount = parseInt(localStorage.getItem('forge_quote_count') || '0', 10);
+    setQuoteCount(savedCount);
+    if (alreadyOnboarded) {
+      setShowReturnFlash(true);
+      // count-up animation
+      let i = 0; const target = savedCount;
+      const step = Math.max(1, Math.ceil(target / 18));
+      const tick = setInterval(() => { i = Math.min(i + step, target); setCountDisplay(i); if (i >= target) clearInterval(tick); }, 55);
+      // slam out after 1.5s, reveal app
+      setTimeout(() => setReturnFlashOut(true), 1400);
+      setTimeout(() => { setShowReturnFlash(false); setOnboarded(true); }, 1900);
+    } else {
+      setOnboarded(false);
+    }
+  }, []);
   useEffect(() => { if (onboarded === false && step === 0) { const t = setTimeout(() => setSplashIn(true), 60); return () => clearTimeout(t); } }, [onboarded, step]);
   const completeOnboarding = () => { localStorage.setItem('forge_onboarded', 'true'); setOnboarded(true); };
 
@@ -305,13 +325,59 @@ export default function Home() {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(190);
     doc.text('This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
     window.open(URL.createObjectURL(doc.output('blob')), '_blank');
+    // track quote count for returning-user animation
+    const next = quoteCount + 1;
+    setQuoteCount(next);
+    localStorage.setItem('forge_quote_count', String(next));
   };
 
   // Loading
-  if (onboarded === null) return (
+  if (onboarded === null && !showReturnFlash) return (
     <main style={{ background: C.bg, minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <GlobalStyles />
       <span style={{ fontFamily: F.display, fontSize: 32, letterSpacing: 4, color: C.blue, animation: 'logoIn 0.6s cubic-bezier(0.16,1,0.3,1)' }}>STURDY</span>
+    </main>
+  );
+
+  // ── Returning user flash ────────────────────────────────────────────────────
+  if (showReturnFlash) return (
+    <main style={{ background: C.bg, minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
+      <GlobalStyles />
+      <style>{`
+        @keyframes forgeIn { 0%{opacity:0;transform:scale(0.4) rotate(-8deg)} 60%{opacity:1;transform:scale(1.08) rotate(1deg)} 80%{transform:scale(0.97) rotate(0deg)} 100%{transform:scale(1) rotate(0deg)} }
+        @keyframes wordIn { 0%{opacity:0;transform:translateY(18px)} 100%{opacity:1;transform:translateY(0)} }
+        @keyframes barFill { 0%{width:0%} 100%{width:100%} }
+        @keyframes countUp { 0%{opacity:0;transform:translateY(10px)} 100%{opacity:1;transform:translateY(0)} }
+        @keyframes slamDown { 0%{opacity:1;transform:translateY(0) scale(1)} 100%{opacity:0;transform:translateY(120px) scale(0.92)} }
+        @keyframes glowPulse { 0%,100%{box-shadow:0 0 0px transparent} 50%{box-shadow:0 0 48px rgba(196,94,39,0.45)} }
+        .return-wrap { animation: ${returnFlashOut ? 'slamDown 0.45s cubic-bezier(0.4,0,1,1) forwards' : 'none'} }
+        .forge-mark { animation: forgeIn 0.55s cubic-bezier(0.16,1,0.3,1) forwards, glowPulse 1.1s ease 0.5s infinite }
+        .forge-word { animation: wordIn 0.45s cubic-bezier(0.16,1,0.3,1) 0.35s both }
+        .forge-count { animation: countUp 0.4s cubic-bezier(0.16,1,0.3,1) 0.55s both }
+        .forge-bar { animation: barFill 1.3s cubic-bezier(0.4,0,0.2,1) 0.2s both }
+      `}</style>
+      <div className="return-wrap" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20 }}>
+        {/* S mark */}
+        <div className="forge-mark" style={{ width: 88, height: 88, borderRadius: 22, background: 'linear-gradient(160deg,#141D2A,#05080C)', display: 'grid', placeItems: 'center', border: '1px solid #1E2A3A' }}>
+          <svg width="56" height="56" viewBox="0 0 1024 1024">
+            <defs><linearGradient id="rf" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stopColor="#E78440"/><stop offset="0.5" stopColor="#C45E27"/><stop offset="1" stopColor="#A23F18"/></linearGradient></defs>
+            <path d="M 700 360 C 700 296 556 280 466 318 C 354 362 354 472 512 514 C 670 556 670 664 558 706 C 468 742 324 726 324 664" fill="none" stroke="url(#rf)" strokeWidth="124" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+        </div>
+        {/* wordmark */}
+        <div className="forge-word" style={{ fontFamily: F.display, fontSize: 38, letterSpacing: 6, color: C.text }}>STURDY</div>
+        {/* quote count */}
+        <div className="forge-count" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+          <span style={{ fontFamily: F.mono, fontSize: 48, fontWeight: 600, color: C.orange, lineHeight: 1 }}>{countDisplay}</span>
+          <span style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, color: C.muted, textTransform: 'uppercase' }}>
+            {quoteCount === 1 ? 'quote generated' : 'quotes generated'}
+          </span>
+        </div>
+        {/* progress bar */}
+        <div style={{ width: 160, height: 2, background: '#1A2030', borderRadius: 2, overflow: 'hidden', marginTop: 8 }}>
+          <div className="forge-bar" style={{ height: '100%', background: `linear-gradient(90deg, ${C.blue}, ${C.orange})`, borderRadius: 2 }} />
+        </div>
+      </div>
     </main>
   );
 
@@ -331,7 +397,7 @@ export default function Home() {
                 <div style={{ width: 28, height: 2, background: `linear-gradient(90deg, transparent, ${C.blue}, transparent)`, borderRadius: 1 }} />
               </div>
             </div>
-            <p style={{ fontFamily: F.display, fontSize: 46, letterSpacing: 3, color: C.text, textAlign: 'center', lineHeight: 1, margin: '0 0 14px', opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(36px)', transition: 'opacity 0.55s ease 0.18s, transform 0.6s cubic-bezier(0.16,1,0.3,1) 0.18s' }}>ESTIMATE<br />ANYTHING</p>
+            <p style={{ fontFamily: F.display, fontSize: 46, letterSpacing: 3, color: C.text, textAlign: 'center', lineHeight: 1, margin: '0 0 14px', opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(36px)', transition: 'opacity 0.55s ease 0.18s, transform 0.6s cubic-bezier(0.16,1,0.3,1) 0.18s' }}>QUOTE<br />LIKE A PRO</p>
             <p style={{ fontSize: 15, color: '#566a7a', textAlign: 'center', lineHeight: 1.65, maxWidth: 270, margin: 0, opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(24px)', transition: 'opacity 0.5s ease 0.34s, transform 0.55s ease 0.34s' }}>Voice-to-quote in under 90 seconds.<br />Built for contractors on the job site.</p>
           </div>
           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10, opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(20px)', transition: 'opacity 0.45s ease 0.52s, transform 0.5s ease 0.52s' }}>
@@ -357,13 +423,14 @@ export default function Home() {
                 <div style={{ width: '100%', marginTop: 32 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 10 }}>
                     {[
-                      { bg: 'linear-gradient(135deg, #1A3050, #0D2035)', label: 'HVAC unit' },
-                      { bg: 'linear-gradient(135deg, #1E2E20, #0D1A0E)', label: 'Ductwork' },
-                      { bg: 'linear-gradient(135deg, #2A1A0A, #1A0E05)', label: 'Wiring' },
+                      { src: '/onboard/onboard-ductwork.jpg', label: 'Ductwork' },
+                      { src: '/onboard/onboard-wiring.jpg',   label: 'Wiring' },
+                      { src: '/onboard/onboard-hvac.jpg',     label: 'HVAC unit' },
                     ].map((p, i) => (
-                      <div key={i} style={{ aspectRatio: '1', background: p.bg, borderRadius: 10, border: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column' as const, alignItems: 'center', justifyContent: 'center', padding: 6, overflow: 'hidden', position: 'relative' as const, animation: `popIn 0.3s ease ${i*0.1}s both` }}>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="M21 15.5l-4.5-4.5L5 21.5"/></svg>
-                        <span style={{ fontFamily: F.mono, fontSize: 7, color: 'rgba(255,255,255,0.55)', letterSpacing: 1, position: 'absolute' as const, bottom: 6 }}>{p.label}</span>
+                      <div key={i} style={{ aspectRatio: '1', borderRadius: 10, border: `1px solid ${C.border}`, overflow: 'hidden', position: 'relative' as const, animation: `popIn 0.3s ease ${i*0.1}s both` }}>
+                        <img src={p.src} alt={p.label} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                        <div style={{ position: 'absolute' as const, inset: 0, background: 'linear-gradient(to top, rgba(0,0,0,0.55) 0%, transparent 50%)' }} />
+                        <span style={{ fontFamily: F.mono, fontSize: 7, color: 'rgba(255,255,255,0.9)', letterSpacing: 1, position: 'absolute' as const, bottom: 6, left: 0, right: 0, textAlign: 'center' as const }}>{p.label}</span>
                       </div>
                     ))}
                   </div>
@@ -452,7 +519,7 @@ export default function Home() {
 
             {/* Slide text */}
             <div style={{ padding: '16px 20px 18px', borderTop: '1px solid #EBEBEB' }}>
-              {step === 1 && <><p style={{ fontFamily: F.body, fontSize: 20, fontWeight: 700, color: '#0A0C10', margin: '0 0 5px' }}>Photograph the job</p><p style={{ fontSize: 13, color: '#888', lineHeight: 1.55, margin: 0 }}>Snap up to 4 photos from your camera or gallery. Sturdy reads the site so you don't have to type it.</p></>}
+              {step === 1 && <><p style={{ fontFamily: F.body, fontSize: 20, fontWeight: 700, color: '#0A0C10', margin: '0 0 5px' }}>Show Sturdy the job</p><p style={{ fontSize: 13, color: '#888', lineHeight: 1.55, margin: 0 }}>Snap up to 4 photos from the job site. Sturdy reads what's there so you don't have to type it out.</p></>}
               {step === 2 && <><p style={{ fontFamily: F.body, fontSize: 20, fontWeight: 700, color: '#0A0C10', margin: '0 0 5px' }}>Describe it out loud</p><p style={{ fontSize: 13, color: '#888', lineHeight: 1.55, margin: 0 }}>Talk through the job naturally. Sturdy transcribes every word and turns trade language into a structured estimate.</p></>}
               {step === 3 && <><p style={{ fontFamily: F.body, fontSize: 20, fontWeight: 700, color: '#0A0C10', margin: '0 0 5px' }}>Quote in seconds</p><p style={{ fontSize: 13, color: '#888', lineHeight: 1.55, margin: 0 }}>Real line items, labor and materials broken out. Adjust your markup, then one tap to PDF.</p></>}
               {step === 4 && <><p style={{ fontFamily: F.body, fontSize: 20, fontWeight: 700, color: '#0A0C10', margin: '0 0 5px' }}>Your customer gets this</p><p style={{ fontSize: 13, color: '#888', lineHeight: 1.55, margin: 0 }}>A clean, branded PDF — no markup percentages, no AI mentions. Just a quote they'll trust.</p></>}
@@ -475,16 +542,16 @@ export default function Home() {
       <GlobalStyles />
       <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.92)', backdropFilter: 'blur(14px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px' }}>
         <div style={{ maxWidth: 480, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <PressButton onClick={resetAll} style={{ background: 'none', border: 'none', color: C.faint, fontSize: 11, fontFamily: F.mono, letterSpacing: 2, textTransform: 'uppercase' as const, padding: '6px 8px' }}>← NEW JOB</PressButton>
+          <PressButton onClick={resetAll} style={{ background: 'none', border: 'none', color: C.faint, fontSize: 11, fontFamily: F.mono, letterSpacing: 2, textTransform: 'uppercase' as const, padding: '6px 8px' }}>← NEW QUOTE</PressButton>
           <span style={{ fontFamily: F.display, fontSize: 22, letterSpacing: 2, color: C.text }}>STURDY</span>
-          <span style={{ fontFamily: F.mono, fontSize: 10, color: C.blue, letterSpacing: 2 }}>ESTIMATE</span>
+          <span style={{ fontFamily: F.mono, fontSize: 10, color: C.blue, letterSpacing: 2 }}>REVIEW</span>
         </div>
       </header>
       <div style={{ maxWidth: 480, margin: '0 auto', padding: '20px 20px 0' }}>
         <div style={{ background: C.surf, borderLeft: `2px solid ${C.orange}`, borderRadius: '0 10px 10px 0', padding: '12px 14px', fontSize: 13, color: C.muted, lineHeight: 1.5, marginBottom: 20, animation: 'fadeUp 0.3s ease 0.05s both' }}>{estimate.project_summary}</div>
         <div style={{ marginBottom: 20, animation: 'fadeUp 0.3s ease 0.1s both' }}>
           <Label>Customer</Label>
-          <input type="text" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Name — appears on PDF"
+          <input type="text" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Client name — appears on the estimate"
             style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 13, fontFamily: F.body, padding: '11px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
             onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
         </div>
@@ -506,7 +573,7 @@ export default function Home() {
         <div style={{ height: 1, background: C.elev, margin: '20px 0', animation: 'fadeUp 0.3s ease 0.4s both' }} />
         <div style={{ marginBottom: 20, animation: 'fadeUp 0.3s ease 0.45s both' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-            <span style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.faint }}>Profit markup</span>
+            <span style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.faint }}>Your margin</span>
             <span style={{ fontFamily: F.mono, fontSize: 14, color: C.orange }}>{markup}%</span>
           </div>
           <input type="range" min={0} max={100} value={markup} onChange={e => setMarkup(Number(e.target.value))} style={{ width: '100%', accentColor: C.orange }} />
@@ -529,7 +596,7 @@ export default function Home() {
       </div>
       <div style={{ position: 'fixed', bottom: kbH, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(14px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px', transition: 'bottom 0.3s cubic-bezier(0.16,1,0.3,1)' }}>
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
-          <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: 'none', border: `1px solid ${C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: C.orange }}>GENERATE PDF →</PressButton>
+          <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: 'none', border: `1px solid ${C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: C.orange }}>SEND ESTIMATE →</PressButton>
         </div>
       </div>
     </main>
