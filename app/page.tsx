@@ -489,14 +489,12 @@ export default function Home() {
                 <div style={{ width: '100%', marginTop: 32 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 10 }}>
                     {[
-                      { src: '/onboard/onboard-ductwork.jpg', label: 'Ductwork' },
-                      { src: '/onboard/onboard-wiring.jpg',   label: 'Wiring' },
-                      { src: '/onboard/onboard-hvac.jpg',     label: 'HVAC unit' },
+                      { src: '/onboard/floor-drain.png' },
+                      { src: '/onboard/wiring.png' },
+                      { src: '/onboard/hvac-motor.png' },
                     ].map((p, i) => (
                       <div key={i} style={{ aspectRatio: '1', borderRadius: 10, border: `1px solid ${C.border}`, overflow: 'hidden', position: 'relative' as const, animation: `popIn 0.3s ease ${i*0.1}s both` }}>
-                        <img src={p.src} alt={p.label} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                        <div style={{ position: 'absolute' as const, inset: 0, background: 'linear-gradient(to top, rgba(0,0,0,0.55) 0%, transparent 50%)' }} />
-                        <span style={{ fontFamily: F.mono, fontSize: 7, color: 'rgba(255,255,255,0.9)', letterSpacing: 1, position: 'absolute' as const, bottom: 6, left: 0, right: 0, textAlign: 'center' as const }}>{p.label}</span>
+                        <img src={p.src} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                       </div>
                     ))}
                   </div>
