@@ -30,7 +30,18 @@ const compressImage = (file: File, maxPx = 1024): Promise<string> =>
     }; img.src = url;
   });
 
-const haptic = (ms = 8) => { try { (navigator as any).vibrate?.(ms); } catch {} };
+// ── Sturdy Haptic Language ─────────────────────────────────────────────────
+// Every vibration communicates purpose. Never decoration.
+// Progressive: patterns grow more substantial as the Builder moves toward completion.
+const H = {
+  soft:     () => { try { (navigator as any).vibrate?.(8) } catch {} },                              // "I'm here" — button tap, opening
+  progress: () => { try { (navigator as any).vibrate?.([8, 60, 8]) } catch {} },                     // "Moving forward" — step complete, recording captured
+  success:  () => { try { (navigator as any).vibrate?.([12, 80, 7]) } catch {} },                    // "Done well" — estimate ready, rates saved
+  confirm:  () => { try { (navigator as any).vibrate?.([14, 65, 9, 55, 6]) } catch {} },             // "Locked in" — PDF sent, commitment made
+  momentum: () => { try { (navigator as any).vibrate?.([6, 45, 10, 45, 16]) } catch {} },            // "Launched" — get started, onboarding complete
+  tick:     () => { try { (navigator as any).vibrate?.(4) } catch {} },                              // "Checkpoint" — slider milestone
+};
+const haptic = (ms = 8) => H.soft(); // PressButton baseline
 
 // ── PressButton — touch-action: manipulation fixes iOS zoom bubble ────────────
 function PressButton({ children, style, disabled, onClick, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -90,26 +101,68 @@ const Dots = ({ total, active }: { total: number; active: number }) => (
   </div>
 );
 
-// ── Global keyframes + touch fix ─────────────────────────────────────────────
+// ── Sturdy Motion System ──────────────────────────────────────────────────────
+// Spring curves — named for what they communicate, never for decoration.
+// enter: things arrive with confidence. exit: things leave with purpose.
+// bounce: reserved for moments of delight (success, completion).
+const SPRING = {
+  enter:    'cubic-bezier(0.16, 1, 0.3, 1)',
+  exit:     'cubic-bezier(0.4, 0, 1, 1)',
+  bounce:   'cubic-bezier(0.34, 1.56, 0.64, 1)',
+  standard: 'cubic-bezier(0.4, 0, 0.2, 1)',
+  gentle:   'cubic-bezier(0.25, 1, 0.5, 1)',
+};
+const DUR = { instant: '80ms', quick: '150ms', standard: '240ms', deliberate: '380ms', dramatic: '520ms' };
+
 const GlobalStyles = () => (
   <style>{`
-    @keyframes fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
-    @keyframes slideUp { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
-    @keyframes staggerIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
-    @keyframes popIn { 0% { opacity: 0; transform: scale(0.88); } 65% { transform: scale(1.03); } 100% { opacity: 1; transform: scale(1); } }
-    @keyframes logoIn { 0% { opacity: 0; transform: scale(0.8); } 70% { transform: scale(1.04); } 100% { opacity: 1; transform: scale(1); } }
-    @keyframes glowBreathe { 0%,100% { box-shadow: 0 0 50px rgba(74,144,217,0.2), 0 0 100px rgba(74,144,217,0.08); } 50% { box-shadow: 0 0 80px rgba(74,144,217,0.45), 0 0 160px rgba(74,144,217,0.18); } }
-    @keyframes recPulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
-    @keyframes waveBar { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(1.9)} }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    @keyframes shimmer { 0% { opacity: 0.4; } 50% { opacity: 1; } 100% { opacity: 0.4; } }
-    * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-    input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
-    button, label, input, textarea, [role="button"] {
-      touch-action: manipulation;
-      -webkit-tap-highlight-color: transparent;
+    /* ── Entrance animations ── */
+    @keyframes fadeUp    { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:translateY(0); } }
+    @keyframes slideUp   { from { opacity:0; transform:translateY(28px); } to { opacity:1; transform:translateY(0); } }
+    @keyframes slideIn   { from { opacity:0; transform:translateY(32px) scale(0.98); } to { opacity:1; transform:translateY(0) scale(1); } }
+    @keyframes staggerIn { from { opacity:0; transform:translateX(-10px); } to { opacity:1; transform:translateX(0); } }
+    @keyframes popIn     { 0%{opacity:0;transform:scale(0.88)} 65%{transform:scale(1.04)} 100%{opacity:1;transform:scale(1)} }
+    @keyframes logoIn    { 0%{opacity:0;transform:scale(0.8)} 70%{transform:scale(1.04)} 100%{opacity:1;transform:scale(1)} }
+    /* Spring entrance — overshoots slightly then settles */
+    @keyframes springIn  { 0%{opacity:0;transform:scale(0.92) translateY(12px)} 60%{opacity:1;transform:scale(1.02) translateY(-2px)} 100%{opacity:1;transform:scale(1) translateY(0)} }
+    /* Line items reveal one by one */
+    @keyframes lineItemReveal { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+    /* Success bounce — for estimate arrival and completion moments */
+    @keyframes successBounce { 0%{transform:scale(1)} 30%{transform:scale(1.06)} 60%{transform:scale(0.97)} 100%{transform:scale(1)} }
+    /* Total number emphasis on arrival */
+    @keyframes totalPop { 0%{transform:scale(0.85);opacity:0} 65%{transform:scale(1.08)} 100%{transform:scale(1);opacity:1} }
+    /* Send completion flash */
+    @keyframes sendFlash { 0%{background:rgba(61,174,107,0.15)} 100%{background:transparent} }
+
+    /* ── AI Thinking ── */
+    @keyframes thinkDot  { 0%,80%,100%{transform:scale(0.6);opacity:0.3} 40%{transform:scale(1);opacity:1} }
+    @keyframes thinkPhrase { 0%{opacity:0;transform:translateY(6px)} 15%,85%{opacity:1;transform:translateY(0)} 100%{opacity:0;transform:translateY(-6px)} }
+    @keyframes sBreathe  { 0%,100%{opacity:0.5;transform:scale(0.96)} 50%{opacity:1;transform:scale(1.02)} }
+
+    /* ── Skeleton shimmer ── */
+    @keyframes skelShimmer {
+      0%   { background-position: -400px 0; }
+      100% { background-position:  400px 0; }
     }
-    input, textarea { touch-action: auto; }
+    .skel {
+      background: linear-gradient(90deg, #111620 25%, #1A2030 50%, #111620 75%);
+      background-size: 800px 100%;
+      animation: skelShimmer 1.4s ease infinite;
+      border-radius: 8px;
+    }
+
+    /* ── Persistent utility ── */
+    @keyframes glowBreathe { 0%,100%{box-shadow:0 0 50px rgba(74,144,217,0.2),0 0 100px rgba(74,144,217,0.08)} 50%{box-shadow:0 0 80px rgba(74,144,217,0.45),0 0 160px rgba(74,144,217,0.18)} }
+    @keyframes recPulse    { 0%,100%{opacity:1} 50%{opacity:0.3} }
+    @keyframes waveBar     { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(1.9)} }
+    @keyframes spin        { to{transform:rotate(360deg)} }
+    @keyframes shimmer     { 0%{opacity:0.4} 50%{opacity:1} 100%{opacity:0.4} }
+
+    /* ── Touch & select ── */
+    * { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+    input,textarea,[contenteditable] { -webkit-user-select:text; user-select:text; }
+    button,label,input,textarea,[role="button"] { touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+    input,textarea { touch-action:auto; }
   `}</style>
 );
 
@@ -176,10 +229,20 @@ export default function Home() {
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
   const [textNotes, setTextNotes] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [sendSuccess, setSendSuccess] = useState(false);
   const [estimate, setEstimate] = useState<EstimateResult | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [markup, setMarkup] = useState(30);
   const [customerName, setCustomerName] = useState('');
+
+  // AI thinking phrase rotation — the Builder feels Sturdy working, not just waiting
+  const thinkPhrases = ['Reading the job...', 'Applying your rates...', 'Building your scope...', 'Checking the numbers...'];
+  const [thinkPhrase, setThinkPhrase] = useState(0);
+  useEffect(() => {
+    if (!isGenerating) { setThinkPhrase(0); return; }
+    const t = setInterval(() => setThinkPhrase(p => (p + 1) % 4), 1900);
+    return () => clearInterval(t);
+  }, [isGenerating]);
 
   // ── Rate card (the Sturdy brain) — stored in localStorage, no backend yet ───
   const [showSettings, setShowSettings] = useState(false);
@@ -196,7 +259,7 @@ export default function Home() {
   const saveRateCard = () => {
     localStorage.setItem('forge_ratecard', JSON.stringify(rateCard));
     if (rateCard.defaultMarkup) setMarkup(Number(rateCard.defaultMarkup));
-    haptic(12); setShowSettings(false);
+    H.success(); setShowSettings(false);
   };
   const rcSet = (k: string, v: string) => setRateCard(prev => ({ ...prev, [k]: v }));
 
@@ -217,7 +280,7 @@ export default function Home() {
 
   // Voice handlers
   const startRecording = async () => {
-    haptic(12);
+    H.soft();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -241,13 +304,13 @@ export default function Home() {
     } catch { alert('Mic access required.'); }
   };
   const stopRecording = () => {
-    haptic(6); recRef.current?.stop(); setIsRecording(false);
+    H.progress(); recRef.current?.stop(); setIsRecording(false);
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
   };
   const clearAudio = () => { setAudioBlob(null); setTranscript(''); setTranscribeError(null); setRecDur(0); };
 
   const handleGenerate = async () => {
-    haptic(14); setIsGenerating(true); setGenerateError(null); setEstimate(null);
+    H.soft(); setIsGenerating(true); setGenerateError(null); setEstimate(null);
     try {
       const rcPayload = {
         businessName: rateCard.businessName || undefined,
@@ -260,7 +323,7 @@ export default function Home() {
       };
       const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes, rateCard: rcPayload }) });
       const r = await res.json();
-      if (r.estimate) setEstimate(r.estimate); else setGenerateError(r.error || 'Something went wrong');
+      if (r.estimate) { H.success(); setEstimate(r.estimate); } else setGenerateError(r.error || 'Something went wrong');
     } catch { setGenerateError('Network error. Try again.'); }
     finally { setIsGenerating(false); }
   };
@@ -276,7 +339,7 @@ export default function Home() {
   const total = withMarkup(subtotal);
 
   const generatePDF = () => {
-    haptic(10); if (!estimate) return;
+    if (!estimate) return;
     const doc = new jsPDF(); const W = doc.internal.pageSize.getWidth();
     // ── Header: the contractor's business is the brand, not ours ──
     const biz = (rateCard.businessName || 'STURDY').toUpperCase();
@@ -325,6 +388,9 @@ export default function Home() {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(190);
     doc.text('This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
     window.open(URL.createObjectURL(doc.output('blob')), '_blank');
+    H.confirm();
+    setSendSuccess(true);
+    setTimeout(() => setSendSuccess(false), 2200);
     // track quote count for returning-user animation
     const next = quoteCount + 1;
     setQuoteCount(next);
@@ -401,7 +467,7 @@ export default function Home() {
             <p style={{ fontSize: 15, color: '#566a7a', textAlign: 'center', lineHeight: 1.65, maxWidth: 270, margin: 0, opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(24px)', transition: 'opacity 0.5s ease 0.34s, transform 0.55s ease 0.34s' }}>Voice-to-quote in under 90 seconds.<br />Built for contractors on the job site.</p>
           </div>
           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10, opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(20px)', transition: 'opacity 0.45s ease 0.52s, transform 0.5s ease 0.52s' }}>
-            <PressButton onClick={() => setStep(1)} style={{ width: '100%', padding: '17px', background: C.orange, border: 'none', borderRadius: 14, fontFamily: F.display, fontSize: 22, letterSpacing: 3, color: '#F5EEE8' }}>GET STARTED →</PressButton>
+            <PressButton onClick={() => { H.momentum(); setStep(1); }} style={{ width: '100%', padding: '17px', background: C.orange, border: 'none', borderRadius: 14, fontFamily: F.display, fontSize: 22, letterSpacing: 3, color: '#F5EEE8' }}>GET STARTED →</PressButton>
             <PressButton onClick={completeOnboarding} style={{ background: 'none', border: 'none', color: '#3A4A58', fontSize: 12, padding: 4, fontFamily: F.body }}>Skip intro</PressButton>
           </div>
         </div>
@@ -528,7 +594,7 @@ export default function Home() {
 
           <Dots total={4} active={step - 1} />
           {step < 4
-            ? <PressButton onClick={() => setStep(s => s + 1)} style={{ padding: '13px 36px', background: '#0A0C10', border: 'none', borderRadius: 50, fontFamily: F.body, fontSize: 15, fontWeight: 600, color: '#fff', display: 'block', margin: '0 auto' }}>Next</PressButton>
+            ? <PressButton onClick={() => { H.progress(); setStep(s => s + 1); }} style={{ padding: '13px 36px', background: '#0A0C10', border: 'none', borderRadius: 50, fontFamily: F.body, fontSize: 15, fontWeight: 600, color: '#fff', display: 'block', margin: '0 auto' }}>Next</PressButton>
             : <PressButton onClick={completeOnboarding} style={{ padding: '14px 48px', background: C.orange, border: 'none', borderRadius: 50, fontFamily: F.display, fontSize: 20, letterSpacing: 2, color: '#F5EEE8', display: 'block', margin: '0 auto' }}>START ESTIMATING →</PressButton>
           }
         </div>
@@ -536,9 +602,47 @@ export default function Home() {
     </main>
   );
 
+  // ── AI Thinking Screen — replaces the spinner, makes the wait feel purposeful ──
+  if (isGenerating) return (
+    <main style={{ background: C.bg, color: C.text, minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontFamily: F.body, gap: 32 }}>
+      <GlobalStyles />
+      {/* Breathing S mark */}
+      <div style={{ width: 72, height: 72, borderRadius: 18, background: 'linear-gradient(160deg,#141D2A,#05080C)', display: 'grid', placeItems: 'center', border: `1px solid ${C.border}`, animation: 'sBreathe 2s ease-in-out infinite' }}>
+        <svg width="44" height="44" viewBox="0 0 1024 1024">
+          <defs><linearGradient id="tg" x1="0" y1="0" x2=".25" y2="1"><stop offset="0" stopColor="#E78440"/><stop offset=".5" stopColor="#C45E27"/><stop offset="1" stopColor="#A23F18"/></linearGradient></defs>
+          <path d="M 700 360 C 700 296 556 280 466 318 C 354 362 354 472 512 514 C 670 556 670 664 558 706 C 468 742 324 726 324 664" fill="none" stroke="url(#tg)" strokeWidth="124" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+      </div>
+      {/* Rotating phrase — each phrase has meaning, not filler */}
+      <div style={{ height: 28, overflow: 'hidden', position: 'relative', width: 220, textAlign: 'center' }}>
+        {['Reading the job...', 'Applying your rates...', 'Building your scope...', 'Checking the numbers...'].map((p, i) => (
+          <span key={i} style={{ position: 'absolute', left: 0, right: 0, fontFamily: F.mono, fontSize: 12, letterSpacing: 2, color: C.muted, animation: thinkPhrase === i ? 'thinkPhrase 1.9s ease both' : 'none', opacity: thinkPhrase === i ? 1 : 0 }}>{p}</span>
+        ))}
+      </div>
+      {/* Three thinking dots */}
+      <div style={{ display: 'flex', gap: 8 }}>
+        {[0, 1, 2].map(i => (
+          <div key={i} style={{ width: 7, height: 7, borderRadius: '50%', background: C.orange, animation: `thinkDot 1.2s ease-in-out ${i * 0.18}s infinite` }} />
+        ))}
+      </div>
+      {/* Skeleton line items — Builder sees the shape of what's coming */}
+      <div style={{ width: '100%', maxWidth: 420, padding: '0 24px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {[80, 60, 70].map((w, i) => (
+          <div key={i} style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', animation: `fadeUp 0.4s ${SPRING.enter} ${i * 80}ms both` }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, marginRight: 16 }}>
+              <div className="skel" style={{ height: 10, width: `${w}%` }} />
+              <div className="skel" style={{ height: 8, width: '45%' }} />
+            </div>
+            <div className="skel" style={{ height: 14, width: 52, flexShrink: 0 }} />
+          </div>
+        ))}
+      </div>
+    </main>
+  );
+
   // ── Estimate view ──────────────────────────────────────────────────────────
   if (estimate) return (
-    <main style={{ background: C.bg, color: C.text, minHeight: '100vh', paddingBottom: 100, fontFamily: F.body, animation: 'slideUp 0.38s cubic-bezier(0.16,1,0.3,1)' }}>
+    <main style={{ background: C.bg, color: C.text, minHeight: '100vh', paddingBottom: 100, fontFamily: F.body, animation: `slideIn ${DUR.deliberate} ${SPRING.enter} both` }}>
       <GlobalStyles />
       <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.92)', backdropFilter: 'blur(14px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px' }}>
         <div style={{ maxWidth: 480, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -555,12 +659,12 @@ export default function Home() {
             style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 13, fontFamily: F.body, padding: '11px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
             onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
         </div>
-        <div style={{ marginBottom: 4, animation: 'fadeUp 0.3s ease 0.15s both' }}>
+        <div style={{ marginBottom: 4, animation: `fadeUp ${DUR.standard} ${SPRING.enter} 0.15s both` }}>
           <Label>Scope of Work</Label>
           {estimate.line_items.map((item, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', padding: '10px 0', borderBottom: `1px solid ${C.elev}`, animation: `staggerIn 0.25s ease ${0.2 + i * 0.05}s both` }}>
+            <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', padding: '12px 0', borderBottom: `1px solid ${C.elev}`, animation: `lineItemReveal ${DUR.standard} ${SPRING.enter} ${180 + i * 65}ms both`, transition: `background ${DUR.quick} ${SPRING.gentle}` }}>
               <div style={{ flex: 1, marginRight: 12 }}>
-                <p style={{ fontSize: 13, color: '#C8D0D8', margin: '0 0 3px' }}>{item.description}</p>
+                <p style={{ fontSize: 13, color: '#C8D0D8', margin: '0 0 3px', lineHeight: 1.5 }}>{item.description}</p>
                 <p style={{ fontFamily: F.mono, fontSize: 11, color: C.faint, margin: 0 }}>{item.quantity} {item.unit} × ${item.unit_cost.toFixed(2)}</p>
               </div>
               <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -576,7 +680,10 @@ export default function Home() {
             <span style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.faint }}>Your margin</span>
             <span style={{ fontFamily: F.mono, fontSize: 14, color: C.orange }}>{markup}%</span>
           </div>
-          <input type="range" min={0} max={100} value={markup} onChange={e => setMarkup(Number(e.target.value))} style={{ width: '100%', accentColor: C.orange }} />
+          <input type="range" min={0} max={100} value={markup} onChange={e => {
+            const v = Number(e.target.value); setMarkup(v);
+            if ([0,10,15,20,25,30,35,40,50,75,100].includes(v)) H.tick();
+          }} style={{ width: '100%', accentColor: C.orange }} />
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span style={{ fontSize: 10, color: C.faint }}>0%</span><span style={{ fontSize: 10, color: C.faint }}>100%</span>
           </div>
@@ -586,17 +693,19 @@ export default function Home() {
             <p style={{ fontSize: 11, color: C.faint, margin: 0, lineHeight: 1.5 }}>{estimate.notes}</p>
           </div>
         )}
-        <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '16px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, animation: 'fadeUp 0.3s ease 0.55s both' }}>
+        <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '16px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, animation: `springIn ${DUR.deliberate} ${SPRING.bounce} 0.42s both` }}>
           <div>
-            <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, textTransform: 'uppercase' as const, color: C.faint, marginBottom: 3 }}>Total</div>
+            <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, textTransform: 'uppercase' as const, color: C.faint, marginBottom: 3 }}>Total Estimate</div>
             <div style={{ fontFamily: F.mono, fontSize: 10, color: C.elev }}>incl. {markup}% on ${subtotal.toFixed(2)}</div>
           </div>
-          <span style={{ fontFamily: F.display, fontSize: 44, color: C.orange, letterSpacing: 1, lineHeight: 1 }}>${Math.round(total).toLocaleString()}</span>
+          <span style={{ fontFamily: F.display, fontSize: 44, color: C.orange, letterSpacing: 1, lineHeight: 1, animation: `totalPop ${DUR.deliberate} ${SPRING.bounce} 0.48s both` }}>${Math.round(total).toLocaleString()}</span>
         </div>
       </div>
-      <div style={{ position: 'fixed', bottom: kbH, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(14px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px', transition: 'bottom 0.3s cubic-bezier(0.16,1,0.3,1)' }}>
+      <div style={{ position: 'fixed', bottom: kbH, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(14px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px', transition: `bottom ${DUR.standard} ${SPRING.enter}` }}>
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
-          <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: 'none', border: `1px solid ${C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: C.orange }}>SEND ESTIMATE →</PressButton>
+          <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: sendSuccess ? 'rgba(61,174,107,0.12)' : 'none', border: `1px solid ${sendSuccess ? '#3DAE6B' : C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: sendSuccess ? '#3DAE6B' : C.orange, transition: `all ${DUR.standard} ${SPRING.gentle}`, animation: sendSuccess ? `sendFlash ${DUR.dramatic} ${SPRING.gentle}` : 'none' }}>
+            {sendSuccess ? '✓ ESTIMATE SENT' : 'SEND ESTIMATE →'}
+          </PressButton>
         </div>
       </div>
     </main>
@@ -677,10 +786,15 @@ export default function Home() {
       <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.92)', backdropFilter: 'blur(14px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px', animation: 'fadeUp 0.3s ease' }}>
         <div style={{ maxWidth: 480, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span style={{ fontFamily: F.display, fontSize: 26, letterSpacing: 2, color: C.text }}>STURDY</span>
-          <PressButton onClick={() => { haptic(); setShowSettings(true); }} style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px' }}>
-            <span style={{ fontFamily: F.mono, fontSize: 10, color: rateCard.standardRate ? C.orange : C.blue, letterSpacing: 2 }}>{rateCard.standardRate ? 'MY RATES' : 'SET RATES'}</span>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={rateCard.standardRate ? C.orange : C.blue} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </PressButton>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+            <PressButton onClick={() => { haptic(); setShowSettings(true); }} style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px' }}>
+              <span style={{ fontFamily: F.mono, fontSize: 10, color: rateCard.standardRate ? C.orange : C.blue, letterSpacing: 2 }}>{rateCard.standardRate ? 'MY RATES' : 'SET MY RATES'}</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={rateCard.standardRate ? C.orange : C.blue} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </PressButton>
+            {!rateCard.standardRate && (
+              <span style={{ fontFamily: F.mono, fontSize: 7, color: C.faint, letterSpacing: 1, paddingRight: 6 }}>set once · quote right every time</span>
+            )}
+          </div>
         </div>
       </header>
       <div style={{ maxWidth: 480, margin: '0 auto', padding: '22px 20px 0' }}>
