@@ -33,7 +33,7 @@ const compressImage = (file: File, maxPx = 1024): Promise<string> =>
 // ── Sturdy Haptic Language ─────────────────────────────────────────────────
 // Every vibration communicates purpose. Never decoration.
 // Progressive: patterns grow more substantial as the Builder moves toward completion.
-const H = {
+const Hx = {
   soft:     () => { try { (navigator as any).vibrate?.(8) } catch {} },                              // "I'm here" — button tap, opening
   progress: () => { try { (navigator as any).vibrate?.([8, 60, 8]) } catch {} },                     // "Moving forward" — step complete, recording captured
   success:  () => { try { (navigator as any).vibrate?.([12, 80, 7]) } catch {} },                    // "Done well" — estimate ready, rates saved
@@ -41,7 +41,7 @@ const H = {
   momentum: () => { try { (navigator as any).vibrate?.([6, 45, 10, 45, 16]) } catch {} },            // "Launched" — get started, onboarding complete
   tick:     () => { try { (navigator as any).vibrate?.(4) } catch {} },                              // "Checkpoint" — slider milestone
 };
-const haptic = (ms = 8) => H.soft(); // PressButton baseline
+const haptic = (ms = 8) => Hx.soft(); // PressButton baseline
 
 // ── PressButton — touch-action: manipulation fixes iOS zoom bubble ────────────
 function PressButton({ children, style, disabled, onClick, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -259,7 +259,7 @@ export default function Home() {
   const saveRateCard = () => {
     localStorage.setItem('forge_ratecard', JSON.stringify(rateCard));
     if (rateCard.defaultMarkup) setMarkup(Number(rateCard.defaultMarkup));
-    H.success(); setShowSettings(false);
+    Hx.success(); setShowSettings(false);
   };
   const rcSet = (k: string, v: string) => setRateCard(prev => ({ ...prev, [k]: v }));
 
@@ -280,7 +280,7 @@ export default function Home() {
 
   // Voice handlers
   const startRecording = async () => {
-    H.soft();
+    Hx.soft();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -304,13 +304,13 @@ export default function Home() {
     } catch { alert('Mic access required.'); }
   };
   const stopRecording = () => {
-    H.progress(); recRef.current?.stop(); setIsRecording(false);
+    Hx.progress(); recRef.current?.stop(); setIsRecording(false);
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
   };
   const clearAudio = () => { setAudioBlob(null); setTranscript(''); setTranscribeError(null); setRecDur(0); };
 
   const handleGenerate = async () => {
-    H.soft(); setIsGenerating(true); setGenerateError(null); setEstimate(null);
+    Hx.soft(); setIsGenerating(true); setGenerateError(null); setEstimate(null);
     try {
       const rcPayload = {
         businessName: rateCard.businessName || undefined,
@@ -323,7 +323,7 @@ export default function Home() {
       };
       const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes, rateCard: rcPayload }) });
       const r = await res.json();
-      if (r.estimate) { H.success(); setEstimate(r.estimate); } else setGenerateError(r.error || 'Something went wrong');
+      if (r.estimate) { Hx.success(); setEstimate(r.estimate); } else setGenerateError(r.error || 'Something went wrong');
     } catch { setGenerateError('Network error. Try again.'); }
     finally { setIsGenerating(false); }
   };
@@ -388,7 +388,7 @@ export default function Home() {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(190);
     doc.text('This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
     window.open(URL.createObjectURL(doc.output('blob')), '_blank');
-    H.confirm();
+    Hx.confirm();
     setSendSuccess(true);
     setTimeout(() => setSendSuccess(false), 2200);
     // track quote count for returning-user animation
@@ -467,7 +467,7 @@ export default function Home() {
             <p style={{ fontSize: 15, color: '#566a7a', textAlign: 'center', lineHeight: 1.65, maxWidth: 270, margin: 0, opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(24px)', transition: 'opacity 0.5s ease 0.34s, transform 0.55s ease 0.34s' }}>Voice-to-quote in under 90 seconds.<br />Built for contractors on the job site.</p>
           </div>
           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10, opacity: splashIn ? 1 : 0, transform: splashIn ? 'translateY(0)' : 'translateY(20px)', transition: 'opacity 0.45s ease 0.52s, transform 0.5s ease 0.52s' }}>
-            <PressButton onClick={() => { H.momentum(); setStep(1); }} style={{ width: '100%', padding: '17px', background: C.orange, border: 'none', borderRadius: 14, fontFamily: F.display, fontSize: 22, letterSpacing: 3, color: '#F5EEE8' }}>GET STARTED →</PressButton>
+            <PressButton onClick={() => { Hx.momentum(); setStep(1); }} style={{ width: '100%', padding: '17px', background: C.orange, border: 'none', borderRadius: 14, fontFamily: F.display, fontSize: 22, letterSpacing: 3, color: '#F5EEE8' }}>GET STARTED →</PressButton>
             <PressButton onClick={completeOnboarding} style={{ background: 'none', border: 'none', color: '#3A4A58', fontSize: 12, padding: 4, fontFamily: F.body }}>Skip intro</PressButton>
           </div>
         </div>
@@ -594,7 +594,7 @@ export default function Home() {
 
           <Dots total={4} active={step - 1} />
           {step < 4
-            ? <PressButton onClick={() => { H.progress(); setStep(s => s + 1); }} style={{ padding: '13px 36px', background: '#0A0C10', border: 'none', borderRadius: 50, fontFamily: F.body, fontSize: 15, fontWeight: 600, color: '#fff', display: 'block', margin: '0 auto' }}>Next</PressButton>
+            ? <PressButton onClick={() => { Hx.progress(); setStep(s => s + 1); }} style={{ padding: '13px 36px', background: '#0A0C10', border: 'none', borderRadius: 50, fontFamily: F.body, fontSize: 15, fontWeight: 600, color: '#fff', display: 'block', margin: '0 auto' }}>Next</PressButton>
             : <PressButton onClick={completeOnboarding} style={{ padding: '14px 48px', background: C.orange, border: 'none', borderRadius: 50, fontFamily: F.display, fontSize: 20, letterSpacing: 2, color: '#F5EEE8', display: 'block', margin: '0 auto' }}>START ESTIMATING →</PressButton>
           }
         </div>
@@ -682,7 +682,7 @@ export default function Home() {
           </div>
           <input type="range" min={0} max={100} value={markup} onChange={e => {
             const v = Number(e.target.value); setMarkup(v);
-            if ([0,10,15,20,25,30,35,40,50,75,100].includes(v)) H.tick();
+            if ([0,10,15,20,25,30,35,40,50,75,100].includes(v)) Hx.tick();
           }} style={{ width: '100%', accentColor: C.orange }} />
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span style={{ fontSize: 10, color: C.faint }}>0%</span><span style={{ fontSize: 10, color: C.faint }}>100%</span>
