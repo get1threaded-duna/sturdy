@@ -1046,11 +1046,11 @@ export default function Home() {
             </div>
           </header>
           <div style={{ maxWidth: 480, margin: '0 auto', padding: '22px 20px 40px' }}>
-            <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: '0 0 24px' }}>Set these once. Every estimate Sturdy builds will use <span style={{ color: C.text }}>your prices, your market, your format</span> — instead of generic averages. This is what makes a quote look like you wrote it.</p>
+            <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: '0 0 24px' }}>Set these once. <span style={{ color: C.text }}>Your info brands every estimate, your rates price it</span> — so each quote looks like you wrote it.</p>
 
             {/* Logo — replaces the wordmark at the top of the printed estimate */}
             <div style={{ marginBottom: 18 }}>
-              <Label>Your logo — tops the estimate</Label>
+              <Label>Your logo</Label>
               {rateCard.logo ? (
                 <div style={{ display: 'flex', alignItems: 'stretch', gap: 8 }}>
                   <div style={{ flex: 1, background: '#fff', border: `1px solid ${C.border}`, borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -1064,20 +1064,18 @@ export default function Home() {
                   <input type="file" accept="image/*" onChange={handleLogoSelect} style={{ display: 'none' }} />
                 </PressLabel>
               )}
-              {rateCard.logo ? (
-                <p style={{ fontSize: 11, color: C.faint, margin: '6px 0 0', lineHeight: 1.5 }}>Prints at the top of every estimate. No logo? Your business name goes there instead.</p>
-              ) : (
-                <p style={{ fontSize: 11, color: C.faint, margin: '6px 0 0', lineHeight: 1.5 }}>PNG or JPG · at least 300 px wide · under 10 MB. Wide logos with a transparent background print cleanest — big images are fine, Sturdy shrinks them automatically.</p>
+              {!rateCard.logo && (
+                <p style={{ fontSize: 11, color: C.faint, margin: '6px 0 0', lineHeight: 1.5 }}>PNG or JPG · at least 300 px wide · under 10 MB. Transparent backgrounds print cleanest.</p>
               )}
             </div>
 
             {([
-              ['businessName', 'Business name — tops the estimate if no logo', 'No Worries Home Improvements', 'text'],
-              ['phone', 'Phone — appears on your estimate', '(703) 555-0142', 'text'],
-              ['email', 'Email — appears on your estimate', 'you@noworries.com', 'text'],
-              ['town', 'Town — shown on your estimate', 'Fredericksburg, VA', 'text'],
-              ['zip', 'ZIP code — sets local pricing', '22405', 'number'],
-              ['license', 'License # — prints on your estimate (optional)', 'VA Class C #2705-168422', 'text'],
+              ['businessName', 'Business name', 'No Worries Home Improvements', 'text'],
+              ['phone', 'Phone', '(703) 555-0142', 'text'],
+              ['email', 'Email', 'you@noworries.com', 'text'],
+              ['town', 'Town', 'Fredericksburg, VA', 'text'],
+              ['zip', 'ZIP code', '22405', 'number'],
+              ['license', 'License # — optional', 'VA Class C #2705-168422', 'text'],
               ['standardRate', 'Standard labor rate ($/hr)', '65', 'number'],
               ['specialtyRate', 'Specialty rate ($/hr) — optional', '95', 'number'],
               ['serviceCallMin', 'Service call minimum ($)', '125', 'number'],
