@@ -40,6 +40,14 @@ const compressImage = (file: File, maxPx = 1024): Promise<string> =>
     }; img.src = url;
   });
 
+// US numbers print as (571) 354-0654; anything else passes through as typed
+const formatPhone = (p: string) => {
+  const d = (p || '').replace(/\D/g, '');
+  if (d.length === 10) return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+  if (d.length === 11 && d[0] === '1') return `(${d.slice(1, 4)}) ${d.slice(4, 7)}-${d.slice(7)}`;
+  return (p || '').trim();
+};
+
 // ── Sturdy Haptic Language ─────────────────────────────────────────────────
 // Every vibration communicates purpose. Never decoration.
 // Progressive: patterns grow more substantial as the Builder moves toward completion.
@@ -389,12 +397,13 @@ export default function Home() {
   const [rateCard, setRateCard] = useState({
     businessName: '', phone: '', email: '', zip: '', standardRate: '', specialtyRate: '',
     serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
-    logo: '', logoRatio: '',
+    logo: '', logoRatio: '', town: '', license: '',
   });
   useEffect(() => {
     try {
       const saved = localStorage.getItem('forge_ratecard');
-      if (saved) { const r = JSON.parse(saved); setRateCard(r); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); }
+      // merge over defaults so cards saved before a field existed don't drop it
+      if (saved) { const r = JSON.parse(saved); setRateCard(prev => ({ ...prev, ...r })); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); }
     } catch {}
   }, []);
   const saveRateCard = () => {
@@ -509,33 +518,41 @@ export default function Home() {
   const generatePDF = () => {
     if (!estimate) return;
     const doc = new jsPDF(); const W = doc.internal.pageSize.getWidth();
-    // ── Header: the contractor's business is the brand, not ours ──
-    // Logo wins if uploaded; otherwise business name; 'STURDY' only as last resort.
-    let contactY = 26; let logoDrawn = false;
+    // ── Header — letterhead split: brand left, contact stacked right ──
+    // Brand is the logo if uploaded, else business name; 'STURDY' only as last resort.
+    let logoDrawn = false;
     if (rateCard.logo) {
       const ratio = parseFloat(rateCard.logoRatio) || 3;
       let lh = 13, lw = lh * ratio;
       if (lw > 70) { lw = 70; lh = lw / ratio; }
-      try { doc.addImage(rateCard.logo, 'PNG', 20, 10, lw, lh); logoDrawn = true; contactY = 10 + lh + 5; } catch {}
+      try { doc.addImage(rateCard.logo, 'PNG', 20, 10, lw, lh); logoDrawn = true; } catch {}
     }
     if (!logoDrawn) {
       const biz = (rateCard.businessName || 'STURDY').toUpperCase();
       doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(20); doc.text(biz, 20, 20);
     }
-    const contact = [rateCard.phone, rateCard.email, rateCard.zip && `ZIP ${rateCard.zip}`].filter(Boolean).join('   ·   ');
-    if (contact) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130); doc.text(contact, 20, Math.min(contactY, 28.5)); }
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(74, 144, 217); doc.text('ESTIMATE', W - 20, 18, { align: 'right' });
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
-    const estNo = '#' + new Date().toISOString().slice(2, 10).replace(/-/g, '');
-    doc.text(`${estNo}   ${new Date().toLocaleDateString()}`, W - 20, 24, { align: 'right' });
-    if (customerName) doc.text(`Prepared for: ${customerName}`, W - 20, 29, { align: 'right' });
-    doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, 33, W - 20, 33);
+    // Town prints as "Fredericksburg, VA 22405"; no town, no location line — a bare ZIP is data, not an address
+    const location = rateCard.town.trim() ? [rateCard.town.trim(), rateCard.zip.trim()].filter(Boolean).join(' ') : '';
+    const contactLines = [formatPhone(rateCard.phone), rateCard.email.trim(), location].filter(Boolean);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110);
+    contactLines.forEach((line, i) => doc.text(line, W - 20, 13 + i * 4.5, { align: 'right' }));
+    doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, 27, W - 20, 27);
 
-    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SUMMARY', 22, 42);
+    // Meta band: estimate number, date, customer, license — one quiet strip under the rule
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(74, 144, 217); doc.text('ESTIMATE', 20, 32.5);
+    const metaX = 20 + doc.getTextWidth('ESTIMATE') + 3;
+    const estNo = '#' + new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    const meta = [estNo, new Date().toLocaleDateString(), customerName && `Prepared for: ${customerName}`, rateCard.license.trim()].filter(Boolean).join('   ·   ');
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
+    const metaLines = doc.splitTextToSize(meta, W - 20 - metaX);
+    doc.text(metaLines, metaX, 32.5);
+    const headBottom = 32.5 + (metaLines.length - 1) * 4;
+
+    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SUMMARY', 22, headBottom + 8.5);
     doc.setTextColor(80); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
     const sum = doc.splitTextToSize(estimate.project_summary, W - 40);
-    doc.text(sum, 22, 48);
-    let y = 48 + sum.length * 5 + 8;
+    doc.text(sum, 22, headBottom + 14.5);
+    let y = headBottom + 14.5 + sum.length * 5 + 8;
     doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SCOPE OF WORK', 22, y); y += 4;
     doc.setDrawColor(220); doc.setLineWidth(0.3); doc.line(20, y, W - 20, y); y += 6;
     for (const item of estimate.line_items) {
@@ -1058,7 +1075,9 @@ export default function Home() {
               ['businessName', 'Business name — tops the estimate if no logo', 'No Worries Home Improvements', 'text'],
               ['phone', 'Phone — appears on your estimate', '(703) 555-0142', 'text'],
               ['email', 'Email — appears on your estimate', 'you@noworries.com', 'text'],
-              ['zip', 'ZIP code', '22309', 'number'],
+              ['town', 'Town — shown on your estimate', 'Fredericksburg, VA', 'text'],
+              ['zip', 'ZIP code — sets local pricing', '22405', 'number'],
+              ['license', 'License # — prints on your estimate (optional)', 'VA Class C #2705-168422', 'text'],
               ['standardRate', 'Standard labor rate ($/hr)', '65', 'number'],
               ['specialtyRate', 'Specialty rate ($/hr) — optional', '95', 'number'],
               ['serviceCallMin', 'Service call minimum ($)', '125', 'number'],
@@ -1068,7 +1087,8 @@ export default function Home() {
                 <Label>{label}</Label>
                 <input type={type} inputMode={type === 'number' ? 'decimal' : 'text'} value={(rateCard as any)[key]} onChange={e => rcSet(key, e.target.value)} placeholder={ph}
                   style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 14, fontFamily: type === 'number' ? F.mono : F.body, padding: '12px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
-                  onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
+                  onFocus={e => e.target.style.borderColor = C.blue}
+                  onBlur={e => { e.target.style.borderColor = C.border; if (key === 'phone') rcSet('phone', formatPhone(e.target.value)); }} />
               </div>
             ))}
 
