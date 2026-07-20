@@ -389,6 +389,7 @@ export default function Home() {
   const [rateCard, setRateCard] = useState({
     businessName: '', phone: '', email: '', zip: '', standardRate: '', specialtyRate: '',
     serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
+    logo: '', logoRatio: '',
   });
   useEffect(() => {
     try {
@@ -402,6 +403,26 @@ export default function Home() {
     Hx.success(); setShowSettings(false);
   };
   const rcSet = (k: string, v: string) => setRateCard(prev => ({ ...prev, [k]: v }));
+
+  // Logo upload — kept as PNG so transparent backgrounds survive onto the white PDF
+  const handleLogoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    const img = new Image(); const url = URL.createObjectURL(f);
+    img.onload = () => {
+      const s = Math.min(1, 512 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      setRateCard(prev => ({ ...prev, logo: c.toDataURL('image/png'), logoRatio: String(c.width / c.height) }));
+      Hx.progress();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); alert('Could not read that image. Try a PNG or JPG.'); };
+    img.src = url;
+  };
+  const removeLogo = () => { setRateCard(prev => ({ ...prev, logo: '', logoRatio: '' })); Hx.soft(); };
 
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -483,10 +504,20 @@ export default function Home() {
     if (!estimate) return;
     const doc = new jsPDF(); const W = doc.internal.pageSize.getWidth();
     // ── Header: the contractor's business is the brand, not ours ──
-    const biz = (rateCard.businessName || 'STURDY').toUpperCase();
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(20); doc.text(biz, 20, 20);
+    // Logo wins if uploaded; otherwise business name; 'STURDY' only as last resort.
+    let contactY = 26; let logoDrawn = false;
+    if (rateCard.logo) {
+      const ratio = parseFloat(rateCard.logoRatio) || 3;
+      let lh = 13, lw = lh * ratio;
+      if (lw > 70) { lw = 70; lh = lw / ratio; }
+      try { doc.addImage(rateCard.logo, 'PNG', 20, 10, lw, lh); logoDrawn = true; contactY = 10 + lh + 5; } catch {}
+    }
+    if (!logoDrawn) {
+      const biz = (rateCard.businessName || 'STURDY').toUpperCase();
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(20); doc.text(biz, 20, 20);
+    }
     const contact = [rateCard.phone, rateCard.email, rateCard.zip && `ZIP ${rateCard.zip}`].filter(Boolean).join('   ·   ');
-    if (contact) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130); doc.text(contact, 20, 26); }
+    if (contact) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130); doc.text(contact, 20, Math.min(contactY, 28.5)); }
     doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(74, 144, 217); doc.text('ESTIMATE', W - 20, 18, { align: 'right' });
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
     const estNo = '#' + new Date().toISOString().slice(2, 10).replace(/-/g, '');
@@ -994,8 +1025,27 @@ export default function Home() {
           <div style={{ maxWidth: 480, margin: '0 auto', padding: '22px 20px 40px' }}>
             <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: '0 0 24px' }}>Set these once. Every estimate Sturdy builds will use <span style={{ color: C.text }}>your prices, your market, your format</span> — instead of generic averages. This is what makes a quote look like you wrote it.</p>
 
+            {/* Logo — replaces the wordmark at the top of the printed estimate */}
+            <div style={{ marginBottom: 18 }}>
+              <Label>Your logo — tops the estimate</Label>
+              {rateCard.logo ? (
+                <div style={{ display: 'flex', alignItems: 'stretch', gap: 8 }}>
+                  <div style={{ flex: 1, background: '#fff', border: `1px solid ${C.border}`, borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <img src={rateCard.logo} alt="Your logo" style={{ maxHeight: 44, maxWidth: '100%', objectFit: 'contain' as const, display: 'block' }} />
+                  </div>
+                  <PressButton onClick={removeLogo} aria-label="Remove logo" style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 10, color: '#D94A4A', fontSize: 15, width: 44, flexShrink: 0 }}>✕</PressButton>
+                </div>
+              ) : (
+                <PressLabel style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, padding: '14px 20px', background: C.surf, border: `1px dashed ${C.border}`, borderRadius: 10, color: C.muted, fontSize: 13, cursor: 'pointer', boxSizing: 'border-box' as const }}>
+                  <span style={{ marginRight: 8 }}>🖼️</span>Upload logo (PNG or JPG)
+                  <input type="file" accept="image/*" onChange={handleLogoSelect} style={{ display: 'none' }} />
+                </PressLabel>
+              )}
+              <p style={{ fontSize: 11, color: C.faint, margin: '6px 0 0', lineHeight: 1.5 }}>Prints at the top of every estimate. No logo? Your business name goes there instead.</p>
+            </div>
+
             {([
-              ['businessName', 'Business name', 'No Worries Home Improvements', 'text'],
+              ['businessName', 'Business name — tops the estimate if no logo', 'No Worries Home Improvements', 'text'],
               ['phone', 'Phone — appears on your estimate', '(703) 555-0142', 'text'],
               ['email', 'Email — appears on your estimate', 'you@noworries.com', 'text'],
               ['zip', 'ZIP code', '22309', 'number'],
