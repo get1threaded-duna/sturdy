@@ -409,8 +409,14 @@ export default function Home() {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
+    if (f.size > 10 * 1024 * 1024) { alert('That file is too big — keep your logo under 10 MB.'); return; }
     const img = new Image(); const url = URL.createObjectURL(f);
     img.onload = () => {
+      if (Math.max(img.width, img.height) < 100) {
+        URL.revokeObjectURL(url);
+        alert('That image is too small to print clearly — use a logo at least 300 px wide.');
+        return;
+      }
       const s = Math.min(1, 512 / Math.max(img.width, img.height));
       const c = document.createElement('canvas');
       c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
@@ -1041,7 +1047,11 @@ export default function Home() {
                   <input type="file" accept="image/*" onChange={handleLogoSelect} style={{ display: 'none' }} />
                 </PressLabel>
               )}
-              <p style={{ fontSize: 11, color: C.faint, margin: '6px 0 0', lineHeight: 1.5 }}>Prints at the top of every estimate. No logo? Your business name goes there instead.</p>
+              {rateCard.logo ? (
+                <p style={{ fontSize: 11, color: C.faint, margin: '6px 0 0', lineHeight: 1.5 }}>Prints at the top of every estimate. No logo? Your business name goes there instead.</p>
+              ) : (
+                <p style={{ fontSize: 11, color: C.faint, margin: '6px 0 0', lineHeight: 1.5 }}>PNG or JPG · at least 300 px wide · under 10 MB. Wide logos with a transparent background print cleanest — big images are fine, Sturdy shrinks them automatically.</p>
+              )}
             </div>
 
             {([
