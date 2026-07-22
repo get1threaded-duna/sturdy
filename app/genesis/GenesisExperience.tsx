@@ -61,12 +61,14 @@ const K_FOV = [0.9, 0.96, 1.02, 1.08, 1.2, 1.5, 2.2, 1.0, 1.0] //  focal length 
 const K_FOG = [0.55, 0.5, 0.44, 0.4, 0.44, 0.55, 0.85, 1.0, 1.0]
 const K_WHITE = [0, 0, 0, 0, 0.05, 0.4, 0.96, 0.42, 0.0] //         bloom / point of light
 const K_REVEAL = [0, 0, 0, 0, 0, 0, 0.18, 0.72, 1.0] //            fingertip + chip reveal
-const K_WAFER = [1, 0.82, 0.42, 0.06, 0, 0, 0, 0, 0] //            wafer rim cue (phase A)
+const K_WAFER = [1, 1, 0.72, 0.14, 0, 0, 0, 0, 0] //              wafer disc reveal (phase A)
 
 // World layout
 const GS = 5 //        grid spacing (world units)
 const LANES = 7 //     lateral lanes (gx from -LANES..LANES)
 const DEPTH = 72 //    render distance ahead of camera
+const WAFER_ZC = 90 // wafer disc centre (world z, ahead of the flight path)
+const WAFER_R = 46 //  wafer disc radius (world units) — comfortably contains the city
 
 // Palette (deep-space silicon at night)
 const BG = '5,7,13'
@@ -256,28 +258,85 @@ export default function GenesisExperience() {
         }
       }
 
-      // ——— wafer rim cue (phase A): a curved edge that says "this is a disc" ———
-      if (cam.wafer > 0.01) {
-        const a = cam.wafer
-        ctx.save()
-        const rimR = W * (1.9 - a * 0.5)
-        const cxr = W / 2
-        const cyr = H * (cam.hor) - rimR + H * 0.16 * a
-        const grad = ctx.createRadialGradient(cxr, cyr, rimR * 0.985, cxr, cyr, rimR)
-        grad.addColorStop(0, `rgba(${TEAL},0)`)
-        grad.addColorStop(0.6, `rgba(${TEAL},${0.5 * a})`)
-        grad.addColorStop(1, `rgba(${TEAL},0)`)
-        ctx.strokeStyle = grad
-        ctx.lineWidth = 2
-        ctx.beginPath(); ctx.arc(cxr, cyr, rimR, 0, Math.PI * 2); ctx.stroke()
-        // faint outer darkness beyond the wafer edge
-        ctx.globalCompositeOperation = 'multiply'
-        const dk = ctx.createRadialGradient(cxr, cyr, rimR * 0.9, cxr, cyr, rimR * 1.25)
-        dk.addColorStop(0, 'rgba(255,255,255,1)')
-        dk.addColorStop(1, `rgba(0,0,0,${0.55 * a})`)
-        ctx.fillStyle = dk
-        ctx.fillRect(0, 0, W, H)
-        ctx.restore()
+      // ——— wafer reveal (phase A): the "city" is a disc of silicon in the void ———
+      if (cam.wafer > 0.02) {
+        const wf = cam.wafer
+        const N = 72
+        const notchA = Math.PI / 2 + clock * 0.00004 // notch sits on the visible far rim
+        const pts: { x: number; y: number }[] = []
+        let minDz = Infinity
+        for (let i = 0; i < N; i++) {
+          const th = (i / N) * Math.PI * 2
+          const ad = Math.abs(((th - notchA + Math.PI * 3) % (Math.PI * 2)) - Math.PI)
+          const rF = ad < 0.22 ? 0.86 + 0.14 * (ad / 0.22) : 1 // dent → the wafer flat/notch
+          const r = WAFER_R * rF
+          const pr = project(cam, Math.cos(th) * r, 0, WAFER_ZC + Math.sin(th) * r)
+          minDz = Math.min(minDz, pr.dz)
+          pts.push({ x: pr.x, y: pr.y })
+        }
+
+        // only draw while the whole disc is still ahead of the camera
+        if (minDz > 2) {
+          const discPath = () => {
+            ctx.beginPath()
+            ctx.moveTo(pts[0].x, pts[0].y)
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y)
+            ctx.closePath()
+          }
+
+          // 1) mask everything outside the disc → void (fades in with the reveal)
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(0, 0, W, H)
+          ctx.moveTo(pts[0].x, pts[0].y)
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y)
+          ctx.closePath()
+          ctx.fillStyle = `rgba(2,3,8,${0.95 * wf})`
+          ctx.fill('evenodd')
+          // stars in the void
+          for (let i = 0; i < 64; i++) {
+            const sb = hash(i, 23)
+            ctx.fillStyle = `rgba(200,220,255,${sb * 0.5 * wf})`
+            const s = sb > 0.75 ? 1.7 : 1
+            ctx.fillRect(hash(i, 9) * W, hash(i, 17) * H * 0.62, s, s)
+          }
+          ctx.restore()
+
+          // 2) faint concentric polish rings across the wafer surface
+          ctx.save()
+          discPath(); ctx.clip()
+          for (let ring = 1; ring <= 3; ring++) {
+            const rr = 1 - ring * 0.26
+            ctx.beginPath()
+            for (let i = 0; i <= N; i++) {
+              const th = (i / N) * Math.PI * 2
+              const pr = project(cam, Math.cos(th) * WAFER_R * rr, 0, WAFER_ZC + Math.sin(th) * WAFER_R * rr)
+              if (i === 0) ctx.moveTo(pr.x, pr.y); else ctx.lineTo(pr.x, pr.y)
+            }
+            ctx.closePath()
+            ctx.strokeStyle = `rgba(${TEAL},${0.1 * wf})`
+            ctx.lineWidth = 1
+            ctx.stroke()
+          }
+          ctx.restore()
+
+          // 3) the rim: outer glow, a bright edge, and an inner bevel highlight
+          ctx.save()
+          ctx.lineJoin = 'round'
+          discPath()
+          ctx.strokeStyle = `rgba(${TEAL},${0.16 * wf})`
+          ctx.lineWidth = 16
+          ctx.stroke()
+          discPath()
+          ctx.strokeStyle = `rgba(${TEAL},${0.9 * wf})`
+          ctx.lineWidth = 2.5
+          ctx.stroke()
+          discPath()
+          ctx.strokeStyle = `rgba(224,255,248,${0.55 * wf})`
+          ctx.lineWidth = 1
+          ctx.stroke()
+          ctx.restore()
+        }
       }
 
       // ambient vignette
@@ -456,22 +515,12 @@ function drawReveal(
   W: number, H: number, rv: number, clock: number, reduce: boolean,
 ) {
   const cx = W / 2
-  const cy = H * 0.46
-  const size = Math.min(W, H) * (0.16 + rv * 0.06)
+  const cy = H * 0.33
+  const size = Math.min(W, H) * (0.13 + rv * 0.04)
   const pulse = reduce ? 1 : 0.85 + Math.sin(clock * 0.003) * 0.15
 
-  // fingertip silhouette rising from the bottom, cupping the chip
-  const tipY = H * (1.18 - rv * 0.32)
-  const tipR = Math.min(W, H) * 0.42
-  const tipGrad = ctx.createRadialGradient(cx, tipY, tipR * 0.4, cx, tipY, tipR)
-  tipGrad.addColorStop(0, `rgba(22,26,38,${rv})`)
-  tipGrad.addColorStop(1, `rgba(6,8,14,${rv})`)
-  ctx.fillStyle = tipGrad
-  ctx.beginPath(); ctx.arc(cx, tipY, tipR, 0, Math.PI * 2); ctx.fill()
-  // rim light on the fingertip
-  ctx.strokeStyle = `rgba(${TEAL},${0.35 * rv})`
-  ctx.lineWidth = 2
-  ctx.beginPath(); ctx.arc(cx, tipY, tipR, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke()
+  // an open palm cupping the chip, rising from the bottom of the frame
+  drawPalm(ctx, W, H, rv, cx, cy, clock, reduce)
 
   // chip halo
   const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 2.4)
@@ -538,6 +587,96 @@ function drawReveal(
   ctx.fillText('GENESIS', cx, cy + size * 0.62)
 }
 
+// An open palm (silhouette + rim light) cupping the chip. Fingers are drawn as
+// round-capped capsules; the chip is rendered on top by the caller so it reads
+// as resting in the hand, with the fingers splayed behind it.
+function drawPalm(
+  ctx: CanvasRenderingContext2D,
+  W: number, H: number, rv: number, chipCx: number, chipCy: number,
+  clock: number, reduce: boolean,
+) {
+  const min = Math.min(W, H)
+  const hx = W / 2
+  const hy = H * 0.86
+  const pw = min * 0.6
+  const ph = min * 0.5
+  const pulse = reduce ? 1 : 0.9 + Math.sin(clock * 0.003) * 0.1
+  const topY = hy - ph * 0.5
+
+  // [baseXoffset (×pw), angle°, lengthFactor, widthFactor]
+  const fingers: [number, number, number, number][] = [
+    [-0.4, -20, 0.86, 0.16],
+    [-0.14, -7, 1.02, 0.175],
+    [0.14, 7, 0.98, 0.175],
+    [0.4, 20, 0.84, 0.16],
+  ]
+  const tip = (bx: number, ang: number, lf: number) => {
+    const baseX = hx + bx * pw
+    const baseY = topY + Math.abs(bx) * ph * 0.16
+    const a = (ang * Math.PI) / 180 - Math.PI / 2
+    const len = pw * 0.5 * lf
+    return { baseX, baseY, tx: baseX + Math.cos(a) * len, ty: baseY + Math.sin(a) * len }
+  }
+
+  const sil = ctx.createLinearGradient(0, hy - ph, 0, H)
+  sil.addColorStop(0, `rgba(30,35,48,${rv})`)
+  sil.addColorStop(1, `rgba(6,8,14,${rv})`)
+
+  ctx.save()
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = sil
+
+  // fingers
+  for (const [bx, ang, lf, wf] of fingers) {
+    const { baseX, baseY, tx, ty } = tip(bx, ang, lf)
+    ctx.lineWidth = pw * wf
+    ctx.beginPath()
+    ctx.moveTo(baseX, baseY + ph * 0.25)
+    ctx.lineTo(tx, ty)
+    ctx.stroke()
+  }
+  // thumb
+  {
+    const baseX = hx - pw * 0.4
+    const baseY = hy - ph * 0.16
+    const a = (-150 * Math.PI) / 180
+    const len = pw * 0.44
+    ctx.lineWidth = pw * 0.19
+    ctx.beginPath()
+    ctx.moveTo(baseX + pw * 0.1, baseY)
+    ctx.lineTo(baseX + Math.cos(a) * len, baseY + Math.sin(a) * len)
+    ctx.stroke()
+  }
+  // palm mass over the finger roots → one continuous silhouette
+  ctx.fillStyle = sil
+  ctx.beginPath()
+  ctx.ellipse(hx, hy, pw * 0.56, ph * 0.55, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+
+  // light pooling from the chip onto the palm
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+  const pool = ctx.createRadialGradient(chipCx, chipCy, 0, chipCx, chipCy, pw * 0.95)
+  pool.addColorStop(0, `rgba(${TEAL},${0.34 * rv * pulse})`)
+  pool.addColorStop(0.5, `rgba(${TEAL},${0.1 * rv})`)
+  pool.addColorStop(1, `rgba(${TEAL},0)`)
+  ctx.fillStyle = pool
+  ctx.fillRect(0, 0, W, H)
+  ctx.restore()
+
+  // fingertip rim highlights
+  for (const [bx, ang, lf] of fingers) {
+    const { tx, ty } = tip(bx, ang, lf)
+    const g = ctx.createRadialGradient(tx, ty, 0, tx, ty, pw * 0.07)
+    g.addColorStop(0, `rgba(${TEAL},${0.3 * rv})`)
+    g.addColorStop(1, `rgba(${TEAL},0)`)
+    ctx.fillStyle = g
+    ctx.beginPath(); ctx.arc(tx, ty, pw * 0.07, 0, Math.PI * 2); ctx.fill()
+  }
+}
+
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath()
   ctx.moveTo(x + r, y)
@@ -569,7 +708,7 @@ const styles: Record<string, React.CSSProperties> = {
     width: 'min(760px, 88vw)', textAlign: 'center', opacity: 0,
     transition: 'opacity 60ms linear',
   },
-  capFinal: { pointerEvents: 'auto' },
+  capFinal: { pointerEvents: 'auto', top: '72%' },
   eyebrow: {
     fontFamily: "'DM Mono', monospace", fontSize: 12, letterSpacing: 5,
     color: '#78eed6', marginBottom: 16, textTransform: 'uppercase',
