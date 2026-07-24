@@ -234,6 +234,7 @@ export default function Home() {
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [markup, setMarkup] = useState(30);
   const [customerName, setCustomerName] = useState('');
+  const [docType, setDocType] = useState<'estimate' | 'invoice'>('estimate');
 
   // AI thinking phrase rotation — the Builder feels Sturdy working, not just waiting
   const thinkPhrases = ['Reading the job...', 'Applying your rates...', 'Building your scope...', 'Checking the numbers...'];
@@ -360,17 +361,19 @@ export default function Home() {
 
   const generatePDF = () => {
     if (!estimate) return;
+    const isInvoice = docType === 'invoice';
     const doc = new jsPDF(); const W = doc.internal.pageSize.getWidth();
     // ── Header: the contractor's business is the brand, not ours ──
     const biz = (rateCard.businessName || 'STURDY').toUpperCase();
     doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(20); doc.text(biz, 20, 20);
     const contact = [rateCard.phone, rateCard.email, rateCard.zip && `ZIP ${rateCard.zip}`].filter(Boolean).join('   ·   ');
     if (contact) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130); doc.text(contact, 20, 26); }
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(74, 144, 217); doc.text('ESTIMATE', W - 20, 18, { align: 'right' });
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(isInvoice ? 196 : 74, isInvoice ? 94 : 144, isInvoice ? 39 : 217);
+    doc.text(isInvoice ? 'INVOICE' : 'ESTIMATE', W - 20, 18, { align: 'right' });
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
-    const estNo = '#' + new Date().toISOString().slice(2, 10).replace(/-/g, '');
-    doc.text(`${estNo}   ${new Date().toLocaleDateString()}`, W - 20, 24, { align: 'right' });
-    if (customerName) doc.text(`Prepared for: ${customerName}`, W - 20, 29, { align: 'right' });
+    const docNo = (isInvoice ? 'INV-' : 'EST-') + new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    doc.text(`${docNo}   ${new Date().toLocaleDateString()}`, W - 20, 24, { align: 'right' });
+    if (customerName) doc.text(`${isInvoice ? 'Bill to' : 'Prepared for'}: ${customerName}`, W - 20, 29, { align: 'right' });
     doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, 33, W - 20, 33);
 
     doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SUMMARY', 22, 42);
@@ -391,22 +394,31 @@ export default function Home() {
     }
     y += 2; doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, y, W - 20, y); y += 9;
     doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(30);
-    doc.text('Total Estimate', 22, y); doc.text(`$${total.toFixed(2)}`, W - 20, y, { align: 'right' });
+    doc.text(isInvoice ? 'Amount Due' : 'Total Estimate', 22, y); doc.text(`$${total.toFixed(2)}`, W - 20, y, { align: 'right' });
     y += 6; doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
-    doc.text('Valid for 30 days from the date above.', 22, y);
+    doc.text(isInvoice ? 'Payment due within 30 days of the date above.' : 'Valid for 30 days from the date above.', 22, y);
     if (estimate.notes) {
       y += 11; doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150);
       const nl = doc.splitTextToSize(`Note: ${estimate.notes}`, W - 40);
       doc.text(nl, 22, y); y += nl.length * 4;
     }
     y += 16; if (y > 250) { doc.addPage(); y = 30; }
-    doc.setDrawColor(170); doc.setLineWidth(0.4); doc.line(22, y, 95, y); doc.line(118, y, W - 20, y);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
-    doc.text('Approved by (signature)', 22, y + 4); doc.text('Date', 118, y + 4);
+    if (isInvoice) {
+      // Invoice: payment acknowledgment line instead of approval signature
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(90);
+      doc.text('Thank you for your business.', 22, y);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(140);
+      doc.text('Please remit payment by the due date above. Contact us with any questions about this invoice.', 22, y + 6);
+    } else {
+      // Estimate: approval + date signature lines
+      doc.setDrawColor(170); doc.setLineWidth(0.4); doc.line(22, y, 95, y); doc.line(118, y, W - 20, y);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
+      doc.text('Approved by (signature)', 22, y + 4); doc.text('Date', 118, y + 4);
+    }
 
     const H = doc.internal.pageSize.getHeight();
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(190);
-    doc.text('This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
+    doc.text(isInvoice ? 'Invoice   ·   Prepared with Sturdy' : 'This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
     window.open(URL.createObjectURL(doc.output('blob')), '_blank');
     Hx.confirm();
     setSendSuccess(true);
@@ -711,9 +723,15 @@ export default function Home() {
             <p style={{ fontSize: 11, color: C.faint, margin: 0, lineHeight: 1.5 }}>{estimate.notes}</p>
           </div>
         )}
+        {/* Document type toggle — estimate vs invoice */}
+        <div style={{ display: 'flex', gap: 4, background: C.surf, border: `1px solid ${C.border}`, borderRadius: 12, padding: 4, marginBottom: 14, animation: 'fadeUp 0.3s ease 0.4s both' }}>
+          {(['estimate', 'invoice'] as const).map(t => (
+            <PressButton key={t} onClick={() => { Hx.soft(); setDocType(t); }} style={{ flex: 1, padding: '10px', borderRadius: 8, border: 'none', background: docType === t ? C.orange : 'transparent', color: docType === t ? '#F5EEE8' : C.faint, fontFamily: F.mono, fontSize: 11, letterSpacing: 2, textTransform: 'uppercase' as const, fontWeight: 700, transition: `all ${DUR.quick} ${SPRING.gentle}` }}>{t}</PressButton>
+          ))}
+        </div>
         <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '16px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, animation: `springIn ${DUR.deliberate} ${SPRING.bounce} 0.42s both` }}>
           <div>
-            <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, textTransform: 'uppercase' as const, color: C.faint, marginBottom: 3 }}>Total Estimate</div>
+            <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, textTransform: 'uppercase' as const, color: C.faint, marginBottom: 3 }}>{docType === 'invoice' ? 'Amount Due' : 'Total Estimate'}</div>
             <div style={{ fontFamily: F.mono, fontSize: 10, color: C.elev }}>incl. {markup}% on ${subtotal.toFixed(2)}</div>
           </div>
           <span style={{ fontFamily: F.display, fontSize: 44, color: C.orange, letterSpacing: 1, lineHeight: 1, animation: `totalPop ${DUR.deliberate} ${SPRING.bounce} 0.48s both` }}>${Math.round(total).toLocaleString()}</span>
@@ -722,7 +740,7 @@ export default function Home() {
       <div style={{ position: 'fixed', bottom: kbH, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(14px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px', transition: `bottom ${DUR.standard} ${SPRING.enter}` }}>
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
           <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: sendSuccess ? 'rgba(61,174,107,0.12)' : 'none', border: `1px solid ${sendSuccess ? '#3DAE6B' : C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: sendSuccess ? '#3DAE6B' : C.orange, transition: `all ${DUR.standard} ${SPRING.gentle}`, animation: sendSuccess ? `sendFlash ${DUR.dramatic} ${SPRING.gentle}` : 'none' }}>
-            {sendSuccess ? '✓ ESTIMATE SENT' : 'SEND ESTIMATE →'}
+            {sendSuccess ? `✓ ${docType === 'invoice' ? 'INVOICE' : 'ESTIMATE'} SENT` : `SEND ${docType === 'invoice' ? 'INVOICE' : 'ESTIMATE'} →`}
           </PressButton>
         </div>
       </div>
