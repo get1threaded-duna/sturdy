@@ -248,7 +248,7 @@ export default function Home() {
   // ── Rate card (the Sturdy brain) — stored in localStorage, no backend yet ───
   const [showSettings, setShowSettings] = useState(false);
   const [rateCard, setRateCard] = useState({
-    businessName: '', phone: '', email: '', zip: '', standardRate: '', specialtyRate: '',
+    businessName: '', phone: '', email: '', zip: '', logo: '', standardRate: '', specialtyRate: '',
     serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
   });
   useEffect(() => {
@@ -263,6 +263,23 @@ export default function Home() {
     Hx.success(); setShowSettings(false);
   };
   const rcSet = (k: string, v: string) => setRateCard(prev => ({ ...prev, [k]: v }));
+  // Logo upload — compress to a small data URL stored in the rate card (localStorage)
+  const handleLogoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 320; let { width, height } = img;
+        if (width > max || height > max) { const s = max / Math.max(width, height); width *= s; height *= s; }
+        const c = document.createElement('canvas'); c.width = width; c.height = height;
+        const ctx = c.getContext('2d');
+        if (ctx) { ctx.drawImage(img, 0, 0, width, height); rcSet('logo', c.toDataURL('image/png')); Hx.success(); }
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -365,9 +382,22 @@ export default function Home() {
     const doc = new jsPDF(); const W = doc.internal.pageSize.getWidth();
     // ── Header: the contractor's business is the brand, not ours ──
     const biz = (rateCard.businessName || 'STURDY').toUpperCase();
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(20); doc.text(biz, 20, 20);
+    let nameX = 20;
+    if (rateCard.logo) {
+      try {
+        // Logo top-left; keep aspect ratio within a 22mm box
+        const props = doc.getImageProperties(rateCard.logo);
+        const box = 20; const ratio = props.width / props.height;
+        const lw = ratio >= 1 ? box : box * ratio;
+        const lh = ratio >= 1 ? box / ratio : box;
+        doc.addImage(rateCard.logo, 'PNG', 20, 10, lw, lh);
+        nameX = 20 + lw + 6; // business name sits to the right of the logo
+      } catch { nameX = 20; }
+    }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(rateCard.logo ? 18 : 22); doc.setTextColor(20);
+    doc.text(biz, nameX, rateCard.logo ? 22 : 20);
     const contact = [rateCard.phone, rateCard.email, rateCard.zip && `ZIP ${rateCard.zip}`].filter(Boolean).join('   ·   ');
-    if (contact) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130); doc.text(contact, 20, 26); }
+    if (contact) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130); doc.text(contact, nameX, rateCard.logo ? 28 : 26); }
     doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(isInvoice ? 196 : 74, isInvoice ? 94 : 144, isInvoice ? 39 : 217);
     doc.text(isInvoice ? 'INVOICE' : 'ESTIMATE', W - 20, 18, { align: 'right' });
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
@@ -764,6 +794,27 @@ export default function Home() {
           </header>
           <div style={{ maxWidth: 480, margin: '0 auto', padding: '22px 20px 40px' }}>
             <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: '0 0 24px' }}>Set these once. Every estimate Sturdy builds will use <span style={{ color: C.text }}>your prices, your market, your format</span> — instead of generic averages. This is what makes a quote look like you wrote it.</p>
+
+            {/* Logo upload — prints at the top of every estimate & invoice */}
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.blue, display: 'block', marginBottom: 8 }}>Business logo — appears on your PDF</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <div style={{ width: 72, height: 72, borderRadius: 12, border: `1px solid ${C.border}`, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
+                  {rateCard.logo
+                    ? <img src={rateCard.logo} alt="Logo" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                    : <span style={{ fontFamily: F.mono, fontSize: 8, color: '#999', letterSpacing: 1, textAlign: 'center' as const, padding: 4 }}>NO LOGO</span>}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label style={{ display: 'inline-block', padding: '9px 16px', borderRadius: 8, border: `1px solid ${C.orange}`, color: C.orange, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' as const, cursor: 'pointer' }}>
+                    {rateCard.logo ? 'Change logo' : 'Upload logo'}
+                    <input type="file" accept="image/*" onChange={handleLogoSelect} style={{ display: 'none' }} />
+                  </label>
+                  {rateCard.logo && (
+                    <PressButton onClick={() => { Hx.soft(); rcSet('logo', ''); }} style={{ background: 'none', border: 'none', color: C.faint, fontFamily: F.mono, fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' as const, textAlign: 'left' as const, padding: 0 }}>Remove</PressButton>
+                  )}
+                </div>
+              </div>
+            </div>
 
             {([
               ['businessName', 'Business name', 'No Worries Home Improvements', 'text'],
