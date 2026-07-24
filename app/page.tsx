@@ -283,19 +283,32 @@ export default function Home() {
     Hx.soft();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      // Pick a container Whisper decodes reliably. iOS Safari only offers mp4/aac;
+      // Chrome/Android offer webm/opus. Choosing explicitly avoids the silent-decode bug.
+      const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/mpeg'];
+      const chosen = preferred.find(t => (window as any).MediaRecorder?.isTypeSupported?.(t)) || '';
+      const recorder = chosen ? new MediaRecorder(stream, { mimeType: chosen }) : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
       recorder.onstop = async () => {
-        const mt = recorder.mimeType || 'audio/mp4';
+        const mt = recorder.mimeType || chosen || 'audio/mp4';
         const blob = new Blob(chunksRef.current, { type: mt });
         setAudioBlob(blob); stream.getTracks().forEach(t => t.stop());
+        // Guard: too little audio data means the mic captured nothing usable.
+        if (blob.size < 2000) { setTranscribeError("Didn't catch that — hold the phone closer and try again."); return; }
         setIsTranscribing(true); setTranscribeError(null); setTranscript('');
-        const fd = new FormData(); fd.append('audio', blob, `rec.${mt.includes('webm') ? 'webm' : 'm4a'}`);
+        const ext = mt.includes('webm') ? 'webm' : mt.includes('mpeg') ? 'mp3' : 'mp4';
+        const fd = new FormData(); fd.append('audio', blob, `rec.${ext}`);
         try {
           const res = await fetch('/api/transcribe', { method: 'POST', body: fd });
           const r = await res.json();
-          if (r.text) setTranscript(r.text); else setTranscribeError(r.error || 'Try again');
+          const clean = (r.text || '').trim();
+          // Whisper hallucinates short filler ("Thank you", "you", ".") on silent/undecodable audio.
+          const junk = ['thank you', 'thanks for watching', 'you', '.', 'thank you.', 'bye', 'thank you for watching'];
+          if (!clean || junk.includes(clean.toLowerCase())) {
+            setTranscribeError("Didn't catch clear speech — re-record and describe the job out loud.");
+          } else if (r.text) { setTranscript(clean); }
+          else { setTranscribeError(r.error || 'Try again'); }
         } catch { setTranscribeError('Network error. Try again.'); }
         finally { setIsTranscribing(false); }
       };
@@ -323,7 +336,14 @@ export default function Home() {
       };
       const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes, rateCard: rcPayload }) });
       const r = await res.json();
-      if (r.estimate) { Hx.success(); setEstimate(r.estimate); } else setGenerateError(r.error || 'Something went wrong');
+      if (r.estimate) { Hx.success(); setEstimate(r.estimate); }
+      else {
+        // Never show raw JSON or technical dumps to a Builder
+        const msg = r.error && !/[{}"]|error_type|overloaded_error|request_id/i.test(r.error)
+          ? r.error
+          : "Sturdy hit a busy moment. Tap Generate again — your photos and voice note are saved.";
+        setGenerateError(msg);
+      }
     } catch { setGenerateError('Network error. Try again.'); }
     finally { setIsGenerating(false); }
   };
