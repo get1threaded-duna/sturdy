@@ -27,6 +27,12 @@ export type StoreEstimate = {
 const toCents = (dollars: number) => Math.round((Number(dollars) || 0) * 100);
 const toDollars = (cents: number) => (Number(cents) || 0) / 100;
 
+// NEXT_PUBLIC_ vars are inlined into the client bundle. When Supabase isn't
+// configured (e.g. before the env is filled), every entry point below no-ops so
+// the app behaves exactly as it did with no persistence at all.
+const supabaseConfigured = () =>
+  !!process.env.NEXT_PUBLIC_SUPABASE_URL && !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
 type SupabaseClient = ReturnType<typeof createClient>;
 
 async function currentBuilderId(supabase: SupabaseClient): Promise<string | null> {
@@ -45,6 +51,7 @@ async function currentBuilderId(supabase: SupabaseClient): Promise<string | null
 }
 
 export async function isSignedIn(): Promise<boolean> {
+  if (!supabaseConfigured()) return false;
   const supabase = createClient();
   const {
     data: { user },
@@ -62,6 +69,7 @@ export async function saveEstimate(
   markupPct: number,
   customerName?: string
 ): Promise<string | null> {
+  if (!supabaseConfigured()) return null;
   const supabase = createClient();
   const builderId = await currentBuilderId(supabase);
   if (!builderId) return null;
@@ -115,6 +123,7 @@ export async function updateEstimateCustomerName(
   estimateId: string,
   customerName: string
 ): Promise<void> {
+  if (!supabaseConfigured()) return;
   const supabase = createClient();
   await supabase
     .from('estimates')
@@ -132,6 +141,7 @@ export async function loadLatestEstimate(): Promise<{
   markup: number;
   customerName: string;
 } | null> {
+  if (!supabaseConfigured()) return null;
   const supabase = createClient();
   const {
     data: { user },

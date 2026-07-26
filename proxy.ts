@@ -13,10 +13,16 @@ import { NextResponse, type NextRequest } from 'next/server';
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  // Supabase not configured yet (empty/missing env) — skip session refresh and
+  // serve the page. The app must still render with no Supabase, exactly as it
+  // did before this migration; a missing key must never take the whole site down.
+  if (!url || !anonKey) return response;
+
+  try {
+    const supabase = createServerClient(url, anonKey, {
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -31,11 +37,14 @@ export async function proxy(request: NextRequest) {
           );
         },
       },
-    }
-  );
+    });
 
-  // Touch the session so expired access tokens get refreshed via the cookie jar.
-  await supabase.auth.getUser();
+    // Touch the session so expired access tokens get refreshed via the cookie jar.
+    await supabase.auth.getUser();
+  } catch {
+    // Never let a Supabase/auth hiccup fail a page render.
+    return NextResponse.next({ request });
+  }
 
   return response;
 }
