@@ -49,12 +49,35 @@ skill's spec.
 - [ ] Estimate created on phone appears on laptop after login.
 - [ ] Stripe test checkout flips `builders.plan`; portal cancel flips it back.
 
+## Importing historical estimates
+
+Five closed-job estimates (transcribed from the customer PDFs) live in
+`scripts/seed-estimates.json`; `scripts/import-estimates.mjs` loads them into a
+target builder using the service-role key.
+
+```bash
+# Preview first — no writes:
+node --env-file=.env.local scripts/import-estimates.mjs --builder <slug> --dry-run
+# Then import for real:
+node --env-file=.env.local scripts/import-estimates.mjs --builder <slug>
+# (or target by owner email: --email you@business.com)
+```
+
+Re-runnable: an estimate is skipped if the builder already has one with the same
+customer_name + project_summary. Migration `0004_estimate_customer.sql` adds the
+nullable `customer_name` + `issued_at` columns these rows use.
+
+**Fidelity caveats** (the source is customer-facing PDFs, not structured data):
+- `markup_pct = 0` — the printed amounts are already final prices; re-applying a
+  markup would double-charge.
+- `category = 'labor'` for every line — none of the docs itemized materials.
+- `quantity = 1`, `unit = 'job'` where the document didn't state otherwise.
+- `status = 'final'` (closed jobs). The one issued as an invoice
+  (Amanda Cameron) is imported as a final estimate; Phase 0 has no invoice table.
+
+Edit `seed-estimates.json` before importing if any of these need correcting.
+
 ## Not done here
 
-- **forge_draft import.** This repo never persisted estimates, so there is no
-  local data to migrate. If you have real estimate data in the *live* app's
-  browser (`app.sturdy.app` → DevTools console →
-  `copy(localStorage.getItem('forge_draft'))`), drop the JSON in and a one-time
-  importer will be written to match its actual shape.
 - Anything Phase 1+: client portal, clients/leads/quotes/jobs, invoicing,
   scheduling, Stripe Connect onboarding.

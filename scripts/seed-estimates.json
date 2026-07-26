@@ -1,0 +1,117 @@
+{
+  "_comment": "Historical estimates on CLOSED jobs, transcribed from the customer-facing PDFs in this repo's import request. These are the rendered documents, so a few fields are best-effort reconstructions, NOT original structured data: category defaults to 'labor' (none itemized materials), markup_pct is 0 because the amounts shown are already final customer prices (re-applying a markup would double-charge), and quantity/unit default to 1/'job' where the doc did not state them. amount_usd values are the final line amounts exactly as printed. Edit freely before importing.",
+  "estimates": [
+    {
+      "source_file": "071a4da8-SJacksonDesk.pdf",
+      "doc_number": "260716",
+      "issued_as": "estimate",
+      "issued_at": "2026-07-16",
+      "customer_name": "Sarah Jackson",
+      "brand": "NWHI",
+      "project_summary": "Pick up and delivery service for materials or equipment related to ongoing or upcoming project work.",
+      "notes": "Estimate covers one standard pick up and delivery trip within the local 22408 area. Additional trips, oversized loads, extended distances beyond 25 miles one-way, or specialty equipment transport may require additional charges. Does not include material costs, permits, or rental fees unless specified separately.",
+      "markup_pct": 0,
+      "status": "final",
+      "line_items": [
+        {
+          "category": "labor",
+          "description": "Pick Up & Delivery Service — Transportation of materials/equipment to and from job site, loading and unloading, fuel, vehicle use, and coordination",
+          "quantity": 1,
+          "unit": "job",
+          "amount_usd": 175.00
+        }
+      ]
+    },
+    {
+      "source_file": "7046d319-MWashingtonSCaulk.pdf",
+      "doc_number": null,
+      "issued_as": "estimate",
+      "issued_at": "2026-06-24",
+      "customer_name": "Michelle Washington",
+      "brand": "Sturdy",
+      "project_summary": "Remove old caulk and recaulk stand-up shower area including all seams, corners, and fixtures.",
+      "notes": "Estimate assumes standard three-wall stand-up shower. Includes removal of old caulk, surface prep, and application of mildew-resistant 100% silicone caulk in white or clear. Shower should not be used for 24 hours after completion to allow proper curing. Price does not include tile repair, grout replacement, or correction of underlying water damage if discovered.",
+      "markup_pct": 0,
+      "status": "final",
+      "line_items": [
+        {
+          "category": "labor",
+          "description": "Shower Recaulking — Remove existing deteriorated caulk from all seams (wall joints, floor perimeter, fixture penetrations), clean and prep surfaces, apply mildew-resistant silicone caulk to all joints, tool smooth, and cleanup",
+          "quantity": 1,
+          "unit": "job",
+          "amount_usd": 325.00
+        }
+      ]
+    },
+    {
+      "source_file": "3dd40e5b-MWashingtonDClog2.pdf",
+      "doc_number": null,
+      "issued_as": "estimate",
+      "issued_at": "2026-06-24",
+      "customer_name": "Michelle Washington",
+      "brand": "Sturdy",
+      "project_summary": "Emergency drain clearing service for clogged basement drain using chemical treatment.",
+      "notes": "Price assumes standard residential drain clog treatable with chemical solution. Does not include camera inspection, mechanical snaking/augering, or repair of damaged pipes. If clog persists or recurs, additional diagnosis and mechanical clearing may be required at additional cost. Service call minimum of $125 applied.",
+      "markup_pct": 0,
+      "status": "final",
+      "line_items": [
+        {
+          "category": "labor",
+          "description": "Basement Drain Clearing Service — Assessment of clog location and severity, application of professional-grade enzymatic or chemical drain cleaner, flushing and testing of drain flow, disposal of waste materials",
+          "quantity": 1,
+          "unit": "job",
+          "amount_usd": 225.00
+        }
+      ]
+    },
+    {
+      "source_file": "3b72ec66-Unknown.pdf",
+      "doc_number": "260721",
+      "issued_as": "estimate",
+      "issued_at": "2026-07-21",
+      "customer_name": "NT",
+      "brand": "NWHI",
+      "project_summary": "Pressure wash carport structure including floor, support posts, and overhead beams.",
+      "notes": "Estimate assumes standard single-car carport (approximately 12'x20'), structurally sound with no repairs needed. Does not include treatment of oil stains, sealing, or painting. Access to water source required on-site. Final price may adjust if carport is significantly larger than standard size or if excessive buildup requires additional time.",
+      "markup_pct": 0,
+      "status": "final",
+      "line_items": [
+        {
+          "category": "labor",
+          "description": "Carport Pressure Washing — Surface preparation, pressure washing of concrete floor, support columns, beams, and overhead structure, debris removal and site cleanup",
+          "quantity": 1,
+          "unit": "job",
+          "amount_usd": 422.50
+        }
+      ]
+    },
+    {
+      "source_file": "ccb75445-20260723_AmandaCameron_WindowClean_Benchchair.pdf",
+      "doc_number": "INV-260724",
+      "issued_as": "invoice",
+      "issued_at": "2026-07-24",
+      "customer_name": "Amanda Cameron",
+      "brand": "NWHI",
+      "project_summary": "Window cleaning service for 11 windows and assembly of one bench chair.",
+      "notes": "Estimate assumes standard residential windows with accessible interior and exterior access. Window cleaning includes removal of dirt, dust, and standard buildup. Bench chair assembly assumes all parts and hardware are provided. Screens will be cleaned if removable. Does not include repair of damaged windows, frames, or furniture components. Issued as invoice INV-260724.",
+      "markup_pct": 0,
+      "status": "final",
+      "line_items": [
+        {
+          "category": "labor",
+          "description": "Window Cleaning Service — Interior and exterior cleaning of 11 windows including frames, sills, and glass surfaces",
+          "quantity": 1,
+          "unit": "job",
+          "amount_usd": 275.00
+        },
+        {
+          "category": "labor",
+          "description": "Bench Chair Assembly — Complete assembly of one bench chair including hardware installation and placement",
+          "quantity": 1,
+          "unit": "job",
+          "amount_usd": 100.00
+        }
+      ]
+    }
+  ]
+}
