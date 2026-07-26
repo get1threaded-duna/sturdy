@@ -59,7 +59,8 @@ export async function isSignedIn(): Promise<boolean> {
  */
 export async function saveEstimate(
   est: StoreEstimate,
-  markupPct: number
+  markupPct: number,
+  customerName?: string
 ): Promise<string | null> {
   const supabase = createClient();
   const builderId = await currentBuilderId(supabase);
@@ -72,6 +73,7 @@ export async function saveEstimate(
       project_summary: est.project_summary ?? '',
       notes: est.notes ?? '',
       markup_pct: markupPct,
+      customer_name: customerName?.trim() ? customerName.trim() : null,
     })
     .select('id')
     .single();
@@ -105,12 +107,30 @@ export async function saveEstimate(
 }
 
 /**
+ * Update just the customer name on an already-saved estimate. Used because the
+ * Builder types the customer on the review screen, after the estimate is first
+ * persisted at generation time. No-op-safe: RLS confines it to the owner's row.
+ */
+export async function updateEstimateCustomerName(
+  estimateId: string,
+  customerName: string
+): Promise<void> {
+  const supabase = createClient();
+  await supabase
+    .from('estimates')
+    .update({ customer_name: customerName.trim() ? customerName.trim() : null })
+    .eq('id', estimateId);
+}
+
+/**
  * Load the signed-in Builder's most recent estimate for cross-device continuity.
  * Returns null when signed out or when there's nothing stored.
  */
 export async function loadLatestEstimate(): Promise<{
+  id: string;
   estimate: StoreEstimate;
   markup: number;
+  customerName: string;
 } | null> {
   const supabase = createClient();
   const {
@@ -120,7 +140,7 @@ export async function loadLatestEstimate(): Promise<{
 
   const { data: est } = await supabase
     .from('estimates')
-    .select('id, project_summary, notes, markup_pct')
+    .select('id, project_summary, notes, markup_pct, customer_name')
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -131,6 +151,7 @@ export async function loadLatestEstimate(): Promise<{
     project_summary: string;
     notes: string;
     markup_pct: number;
+    customer_name: string | null;
   };
 
   const { data: items } = await supabase
@@ -154,11 +175,13 @@ export async function loadLatestEstimate(): Promise<{
   }));
 
   return {
+    id: header.id,
     estimate: {
       project_summary: header.project_summary ?? '',
       notes: header.notes ?? '',
       line_items: lineItems,
     },
     markup: Number(header.markup_pct) || 0,
+    customerName: header.customer_name ?? '',
   };
 }

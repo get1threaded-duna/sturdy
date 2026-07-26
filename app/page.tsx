@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import jsPDF from 'jspdf';
-import { saveEstimate, loadLatestEstimate } from '@/lib/estimates/store';
+import { saveEstimate, loadLatestEstimate, updateEstimateCustomerName } from '@/lib/estimates/store';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Photo = { file: File; preview: string };
@@ -236,6 +236,9 @@ export default function Home() {
   const [markup, setMarkup] = useState(30);
   const [customerName, setCustomerName] = useState('');
   const [docType, setDocType] = useState<'estimate' | 'invoice'>('estimate');
+  // Row id of the persisted estimate, so we can update the customer name (typed
+  // on the review screen, after the estimate is first saved).
+  const [savedEstimateId, setSavedEstimateId] = useState<string | null>(null);
 
   // Read path: restore the signed-in Builder's most recent estimate so a quote
   // created on one device is there on the next. No-op for signed-out users, so
@@ -244,11 +247,21 @@ export default function Home() {
     let cancelled = false;
     loadLatestEstimate()
       .then(res => {
-        if (!cancelled && res) { setEstimate(res.estimate); setMarkup(res.markup || 30); }
+        if (!cancelled && res) {
+          setEstimate(res.estimate);
+          setMarkup(res.markup || 30);
+          setCustomerName(res.customerName);
+          setSavedEstimateId(res.id);
+        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
+
+  // Persist the customer name onto the already-saved estimate (called on blur).
+  const persistCustomerName = () => {
+    if (savedEstimateId) void updateEstimateCustomerName(savedEstimateId, customerName);
+  };
 
   // AI thinking phrase rotation — the Builder feels Sturdy working, not just waiting
   const thinkPhrases = ['Reading the job...', 'Applying your rates...', 'Building your scope...', 'Checking the numbers...'];
@@ -373,7 +386,11 @@ export default function Home() {
         setEstimate(r.estimate);
         // Write path: persist to Supabase (no-op when signed out). Fire-and-
         // forget — a failed save must never block the Builder seeing the quote.
-        void saveEstimate(r.estimate, markup);
+        // Capture the row id so a later customer-name edit updates this estimate.
+        setSavedEstimateId(null);
+        saveEstimate(r.estimate, markup, customerName)
+          .then(id => { if (id) setSavedEstimateId(id); })
+          .catch(() => {});
       }
       else {
         // Never show raw JSON or technical dumps to a Builder
@@ -389,7 +406,7 @@ export default function Home() {
   const resetAll = () => {
     photos.forEach(p => URL.revokeObjectURL(p.preview));
     setPhotos([]); setAudioBlob(null); setTranscript(''); setTextNotes('');
-    setEstimate(null); setGenerateError(null); setRecDur(0); setMarkup(30); setCustomerName('');
+    setEstimate(null); setGenerateError(null); setRecDur(0); setMarkup(30); setCustomerName(''); setSavedEstimateId(null);
   };
 
   const withMarkup = (cost: number) => cost * (1 + markup / 100);
@@ -737,7 +754,7 @@ export default function Home() {
           <Label>Customer</Label>
           <input type="text" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Client name — appears on the estimate"
             style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 13, fontFamily: F.body, padding: '11px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
-            onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
+            onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => { e.target.style.borderColor = C.border; persistCustomerName(); }} />
         </div>
         <div style={{ marginBottom: 4, animation: `fadeUp ${DUR.standard} ${SPRING.enter} 0.15s both` }}>
           <Label>Scope of Work</Label>
