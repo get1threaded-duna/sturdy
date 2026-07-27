@@ -56,9 +56,11 @@ ${formatRule}
 
 Before finalizing: verify each price is sensible for the scope${rc.zip ? ` and the ${rc.zip} market` : ''}, and that the total reflects the real work described. If photos/notes point in different directions, trust the overall described intent.
 
+SUMMARY RULE: project_summary must describe ONLY the work being done — scope, location, and materials. It is a line on a formal estimate, not a note to the client. Never include personal or relationship remarks about the customer ("repeat client", "great to work with you again", "as we discussed", "loyal customer"), pleasantries, or sales language. State the job, nothing else.
+
 Respond with raw JSON only — no markdown, no backticks, no preamble.
 Schema:
-{"project_summary":"one clear sentence describing the whole job","line_items":[{"category":"labor","description":"scope name — short detail of what's included","quantity":1,"unit":"job","unit_cost":0.00}],"notes":"any caveats, assumptions, or exclusions"}`;
+{"project_summary":"one clear sentence describing only the work — scope, location, materials; no remarks about the client","line_items":[{"category":"labor","description":"scope name — short detail of what's included","quantity":1,"unit":"job","unit_cost":0.00}],"notes":"any caveats, assumptions, or exclusions"}`;
 
     const response = await anthropic.messages.create({
       model: 'claude-sonnet-4-5',
