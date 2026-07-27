@@ -458,10 +458,12 @@ export default function Home() {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(140);
       doc.text('Please remit payment by the due date above. Contact us with any questions about this invoice.', 22, y + 6);
     } else {
-      // Estimate: contractor authorization (left, pre-signed) + customer approval + date.
-      // Leave headroom above the lines so an uploaded signature sits on the line, not over the label.
+      // Estimate: the Builder authorizes the quote they're sending. Customer acceptance
+      // happens over whatever channel they're already using (text/email), so the document
+      // carries no customer signature line — just the Builder's own sign-off.
+      // Leave headroom above the line so an uploaded signature sits on the line, not the label.
       const lineY = y + 12;
-      // Stamp the contractor's signature above the "Authorized by" line, if uploaded.
+      // Stamp the Builder's signature above the "Authorized by" line, if uploaded.
       if (rateCard.signature) {
         try {
           const props = doc.getImageProperties(rateCard.signature);
@@ -471,14 +473,15 @@ export default function Home() {
           doc.addImage(rateCard.signature, 'PNG', 20, lineY - sh - 1, sw, sh);
         } catch { /* bad image data — fall back to a blank line */ }
       }
+      // Authorization date — prefilled with today's send date, above the date line.
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(60);
+      doc.text(new Date().toLocaleDateString(), 90, lineY - 1.5);
       doc.setDrawColor(170); doc.setLineWidth(0.4);
-      doc.line(20, lineY, 82, lineY);        // Authorized by (contractor)
-      doc.line(90, lineY, 152, lineY);       // Approved by (customer)
-      doc.line(160, lineY, W - 20, lineY);   // Date
+      doc.line(20, lineY, 82, lineY);        // Authorized by (Builder)
+      doc.line(90, lineY, 152, lineY);       // Date
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
       doc.text('Authorized by', 20, lineY + 4);
-      doc.text('Approved by (signature)', 90, lineY + 4);
-      doc.text('Date', 160, lineY + 4);
+      doc.text('Date', 90, lineY + 4);
     }
 
     const H = doc.internal.pageSize.getHeight();
@@ -870,7 +873,7 @@ export default function Home() {
                   )}
                 </div>
               </div>
-              <p style={{ fontSize: 11, color: C.faint, lineHeight: 1.5, margin: '8px 0 0' }}>Sits above the “Authorized by” line. Your customer still signs the separate “Approved by” line to accept.</p>
+              <p style={{ fontSize: 11, color: C.faint, lineHeight: 1.5, margin: '8px 0 0' }}>Sits above the “Authorized by” line, so every estimate goes out already signed by you.</p>
             </div>
 
             {([
