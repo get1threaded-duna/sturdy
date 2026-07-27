@@ -248,7 +248,7 @@ export default function Home() {
   // ── Rate card (the Sturdy brain) — stored in localStorage, no backend yet ───
   const [showSettings, setShowSettings] = useState(false);
   const [rateCard, setRateCard] = useState({
-    businessName: '', phone: '', email: '', zip: '', logo: '', standardRate: '', specialtyRate: '',
+    businessName: '', phone: '', email: '', zip: '', logo: '', signature: '', standardRate: '', specialtyRate: '',
     serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
   });
   useEffect(() => {
@@ -275,6 +275,24 @@ export default function Home() {
         const c = document.createElement('canvas'); c.width = width; c.height = height;
         const ctx = c.getContext('2d');
         if (ctx) { ctx.drawImage(img, 0, 0, width, height); rcSet('logo', c.toDataURL('image/png')); Hx.success(); }
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  };
+  // Signature upload — stamped above the "Authorized by" line on estimates.
+  // Signatures tend to be wide and short, so allow more width than the logo.
+  const handleSignatureSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 480; let { width, height } = img;
+        if (width > max || height > max) { const s = max / Math.max(width, height); width *= s; height *= s; }
+        const c = document.createElement('canvas'); c.width = width; c.height = height;
+        const ctx = c.getContext('2d');
+        if (ctx) { ctx.drawImage(img, 0, 0, width, height); rcSet('signature', c.toDataURL('image/png')); Hx.success(); }
       };
       img.src = reader.result as string;
     };
@@ -440,10 +458,27 @@ export default function Home() {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(140);
       doc.text('Please remit payment by the due date above. Contact us with any questions about this invoice.', 22, y + 6);
     } else {
-      // Estimate: approval + date signature lines
-      doc.setDrawColor(170); doc.setLineWidth(0.4); doc.line(22, y, 95, y); doc.line(118, y, W - 20, y);
+      // Estimate: contractor authorization (left, pre-signed) + customer approval + date.
+      // Leave headroom above the lines so an uploaded signature sits on the line, not over the label.
+      const lineY = y + 12;
+      // Stamp the contractor's signature above the "Authorized by" line, if uploaded.
+      if (rateCard.signature) {
+        try {
+          const props = doc.getImageProperties(rateCard.signature);
+          const maxW = 58, maxH = 11, ratio = props.width / props.height;
+          let sw = maxW, sh = maxW / ratio;
+          if (sh > maxH) { sh = maxH; sw = maxH * ratio; }
+          doc.addImage(rateCard.signature, 'PNG', 20, lineY - sh - 1, sw, sh);
+        } catch { /* bad image data — fall back to a blank line */ }
+      }
+      doc.setDrawColor(170); doc.setLineWidth(0.4);
+      doc.line(20, lineY, 82, lineY);        // Authorized by (contractor)
+      doc.line(90, lineY, 152, lineY);       // Approved by (customer)
+      doc.line(160, lineY, W - 20, lineY);   // Date
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
-      doc.text('Approved by (signature)', 22, y + 4); doc.text('Date', 118, y + 4);
+      doc.text('Authorized by', 20, lineY + 4);
+      doc.text('Approved by (signature)', 90, lineY + 4);
+      doc.text('Date', 160, lineY + 4);
     }
 
     const H = doc.internal.pageSize.getHeight();
@@ -814,6 +849,28 @@ export default function Home() {
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Signature upload — stamped on the "Authorized by" line of every estimate */}
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.blue, display: 'block', marginBottom: 8 }}>Signature — signs your estimates</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <div style={{ width: 120, height: 56, borderRadius: 12, border: `1px solid ${C.border}`, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0, padding: 6, boxSizing: 'border-box' as const }}>
+                  {rateCard.signature
+                    ? <img src={rateCard.signature} alt="Signature" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                    : <span style={{ fontFamily: F.mono, fontSize: 8, color: '#999', letterSpacing: 1, textAlign: 'center' as const, padding: 4 }}>NO SIGNATURE</span>}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label style={{ display: 'inline-block', padding: '9px 16px', borderRadius: 8, border: `1px solid ${C.orange}`, color: C.orange, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' as const, cursor: 'pointer' }}>
+                    {rateCard.signature ? 'Change signature' : 'Upload signature'}
+                    <input type="file" accept="image/*" onChange={handleSignatureSelect} style={{ display: 'none' }} />
+                  </label>
+                  {rateCard.signature && (
+                    <PressButton onClick={() => { Hx.soft(); rcSet('signature', ''); }} style={{ background: 'none', border: 'none', color: C.faint, fontFamily: F.mono, fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' as const, textAlign: 'left' as const, padding: 0 }}>Remove</PressButton>
+                  )}
+                </div>
+              </div>
+              <p style={{ fontSize: 11, color: C.faint, lineHeight: 1.5, margin: '8px 0 0' }}>Sits above the “Authorized by” line. Your customer still signs the separate “Approved by” line to accept.</p>
             </div>
 
             {([
