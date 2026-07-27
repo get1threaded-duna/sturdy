@@ -461,17 +461,21 @@ export default function Home() {
       // Estimate: the Builder authorizes the quote they're sending. Customer acceptance
       // happens over whatever channel they're already using (text/email), so the document
       // carries no customer signature line — just the Builder's own sign-off.
-      // Leave headroom above the line so an uploaded signature sits on the line, not the label.
-      const lineY = y + 12;
-      // Stamp the Builder's signature above the "Authorized by" line, if uploaded.
+      // Size the signature first so we can reserve exactly the headroom it needs above the
+      // line — a tall/vertical signature prints large instead of shrinking to fit a short slot.
+      let sigW = 0, sigH = 0;
       if (rateCard.signature) {
         try {
           const props = doc.getImageProperties(rateCard.signature);
-          const maxW = 58, maxH = 11, ratio = props.width / props.height;
-          let sw = maxW, sh = maxW / ratio;
-          if (sh > maxH) { sh = maxH; sw = maxH * ratio; }
-          doc.addImage(rateCard.signature, 'PNG', 20, lineY - sh - 1, sw, sh);
-        } catch { /* bad image data — fall back to a blank line */ }
+          const maxW = 58, maxH = 22, ratio = props.width / props.height;
+          sigW = maxW; sigH = maxW / ratio;
+          if (sigH > maxH) { sigH = maxH; sigW = maxH * ratio; }
+        } catch { sigW = 0; sigH = 0; /* bad image data — fall back to a blank line */ }
+      }
+      const lineY = y + Math.max(12, sigH + 3);
+      // Stamp the Builder's signature above the "Authorized by" line, if uploaded.
+      if (sigW > 0) {
+        try { doc.addImage(rateCard.signature, 'PNG', 20, lineY - sigH - 1, sigW, sigH); } catch { /* skip */ }
       }
       // Authorization date — prefilled with today's send date, above the date line.
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(60);
