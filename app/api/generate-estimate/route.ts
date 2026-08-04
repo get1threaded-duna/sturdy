@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 
+// The one place the model id lives. Change it here, nowhere else.
+const ESTIMATE_MODEL = 'claude-sonnet-5';
+
 type RateCard = {
   businessName?: string;
   zip?: string;
@@ -31,7 +34,7 @@ export async function POST(req: NextRequest) {
     // ── Build the rate-card context block (the FORGE brain) ──────────────────
     const rc = rateCard || {};
     const scopeGrouped = rc.outputFormat !== 'itemized'; // scope-grouped is the default
-    const hasRates = rc.standardRate || rc.serviceCallMin || rc.zip;
+    const hasRates = rc.standardRate || rc.serviceCallMin || rc.zip || rc.defaultMarkup;
 
     const rateContext = hasRates ? `
 THIS CONTRACTOR'S RATES — quote using THESE, not generic averages:
@@ -40,6 +43,7 @@ ${rc.zip ? `- Market: ZIP ${rc.zip}. Price for THIS regional market (labor and m
 ${rc.standardRate ? `- Standard labor rate: $${rc.standardRate}/hr` : ''}
 ${rc.specialtyRate ? `- Specialty/skilled labor rate: $${rc.specialtyRate}/hr (use for electrical, HVAC diagnosis, finish carpentry, anything requiring a licensed or skilled hand)` : ''}
 ${rc.serviceCallMin ? `- Service call minimum: $${rc.serviceCallMin} (the floor for showing up — no estimate should total less than this)` : ''}
+${rc.defaultMarkup ? `- Materials: quote every material at your best estimate of ACTUAL COST. This contractor applies a ${rc.defaultMarkup}% markup to materials downstream, after this estimate is produced — so do NOT pre-apply any markup here, or it gets counted twice.` : ''}
 ${rc.roundTo ? `- Round each line total to the nearest $${rc.roundTo} for clean, professional numbers.` : ''}
 `.trim() : '';
 
@@ -63,7 +67,7 @@ Schema:
 {"project_summary":"one clear sentence describing only the work — scope, location, materials; no remarks about the client","line_items":[{"category":"labor","description":"scope name — short detail of what's included","quantity":1,"unit":"job","unit_cost":0.00}],"notes":"any caveats, assumptions, or exclusions"}`;
 
     const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
+      model: ESTIMATE_MODEL,
       max_tokens: 1200,
       messages: [{ role: 'user', content: prompt }],
     });

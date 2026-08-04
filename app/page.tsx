@@ -506,6 +506,9 @@ export default function Home() {
         standardRate: rateCard.standardRate ? Number(rateCard.standardRate) : undefined,
         specialtyRate: rateCard.specialtyRate ? Number(rateCard.specialtyRate) : undefined,
         serviceCallMin: rateCard.serviceCallMin ? Number(rateCard.serviceCallMin) : undefined,
+        // Sent so the estimate quotes materials at cost — the markup slider below
+        // is the single place markup is applied, so pre-applying it here double-counts.
+        defaultMarkup: rateCard.defaultMarkup ? Number(rateCard.defaultMarkup) : undefined,
         roundTo: rateCard.roundTo ? Number(rateCard.roundTo) : undefined,
         outputFormat: rateCard.outputFormat,
       };
