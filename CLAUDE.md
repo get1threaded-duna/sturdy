@@ -20,6 +20,11 @@ Migrations, in order (supabase/migrations/):
 - 0003_subscriptions.sql  billing columns on builders (plan, subscription_status,
                           stripe_customer_id). stripe_connect_account_id already
                           added, nullable, in 0001.
+- 0004_estimate_customer.sql  customer_name, issued_at on estimates (nullable).
+- 0005_portal.sql         Client Portal tables (clients, leads, lead_photos,
+                          ai_analyses, quotes, jobs, job_outcomes). Same RLS via
+                          current_builder_id(); quotes extend estimates. See the
+                          sturdy-client-portal skill (spec §4) before touching these.
 
 Also:
 - lib/subscription.ts: getBuilderPlan() (resolves profiles.builder_id ->
@@ -30,8 +35,9 @@ Also:
 - Estimate read/write path goes through lib/estimates/store.ts. localStorage
   remains an offline draft cache only; Supabase is the source of truth.
 
-Out of scope: client portal, clients/leads/quotes/jobs tables, invoicing,
-scheduling, Stripe Connect onboarding.
+Portal data model landed (0005_portal.sql) — the clients/leads/quotes/jobs tables
+now exist. Still out of scope for Phase 0: the portal UI/flows themselves, invoicing,
+scheduling, Stripe Connect onboarding. Portal feature work is Phase 1 (spec §6).
 
 Engineering rules:
 - Integer cents for all money. RLS on every table, deny-by-default, written in
