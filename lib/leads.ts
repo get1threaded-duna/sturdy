@@ -33,7 +33,18 @@ export type LeadDetail = {
   created_at: string;
   client: { name: string | null; email: string | null; phone: string | null } | null;
   photos: LeadPhoto[];
-  analysis: { summary: string | null; confidence: number | null; created_at: string } | null;
+  analysis: {
+    summary: string | null;
+    confidence: number | null;
+    structured_json: {
+      observed_conditions?: string[];
+      likely_scope?: string[];
+      unknowns?: string[];
+      safety_concerns?: string[];
+      recommended_next_step?: 'remote_estimate' | 'site_visit';
+    } | null;
+    created_at: string;
+  } | null;
 };
 
 /** Newest-first leads for the signed-in Builder. RLS scopes the rows. */
@@ -70,7 +81,7 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
 
   const { data: analysis } = await supabase
     .from('ai_analyses')
-    .select('summary, confidence, created_at')
+    .select('summary, confidence, structured_json, created_at')
     .eq('lead_id', id)
     .order('created_at', { ascending: false })
     .limit(1)

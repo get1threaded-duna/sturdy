@@ -73,7 +73,7 @@ Phase 1 = Stages 1–5 (the money loop).
 | Stage | State |
 |---|---|
 | 1 · Photo intake | **Done.** `/p/[builderSlug]` + `POST /api/intake`; verified live (lead + client + 3 photos persisted). Builder inbox at `/leads`. |
-| 2 · AI analysis | **Next.** Lead photos → Claude vision → `ai_analyses` (summary, structured_json, **confidence**). Low confidence → `needs_visit`, never a bluffed number. Renders into the "Sturdy's read" block already on `/leads/[id]`. |
+| 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
 | 3 · Draft estimate | Not started. Analysis → line items via the Builder's rate card; reuse the existing estimate engine. **Builder-approval gate — nothing auto-sends.** |
 | 4 · Quote page | Not started. Public `/p/[slug]/j/[quoteSlug]` via unguessable `public_slug`; needs a SECURITY DEFINER RPC (deliberately not in `0005`). |
 | 5 · Acceptance + deposit | Not started. E-signature, `acceptance_meta`, photo consent, Stripe deposit ≤30%. |
@@ -91,8 +91,9 @@ Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Build
 - **No lead notification.** A homeowner submits and nothing alerts the Builder;
   they must open `/leads`. Email-first (Resend/Postmark) is the cheap fix and
   needs a provider key. Matters because "photo → quote < 4h" is a pilot metric.
-- **Photos aren't sent to the model yet** in the Builder estimate flow
-  (`app/page.tsx` collects up to 4 but only posts transcript + notes).
+- The legacy Builder estimate flow (`app/page.tsx`) still does not send its
+  locally collected photos to the model. Stage 2 analyzes Client Portal lead
+  photos; connecting legacy estimate photos is a separate cleanup.
 - **Anonymous intake writes use the service role** by necessity (no session
   exists), so validation in `app/api/intake/route.ts` is load-bearing.
 

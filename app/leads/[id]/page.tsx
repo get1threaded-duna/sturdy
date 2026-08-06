@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getCurrentBuilder } from '@/lib/subscription';
 import { getLead } from '@/lib/leads';
+import { AnalyzeLeadButton } from './AnalyzeLeadButton';
 
 // Lead detail — the full intake in one card: photos, category, note, contact.
 // This is also the surface Stage 2's analysis and Stage 3's draft estimate will
@@ -115,20 +116,54 @@ export default async function LeadDetailPage({
             {lead.analysis ? (
               <>
                 <p style={{ fontSize: 14, color: C.text, margin: '0 0 8px', lineHeight: 1.6 }}>{lead.analysis.summary}</p>
+                {lead.analysis.structured_json?.observed_conditions?.length ? (
+                  <AnalysisList title="Visible" items={lead.analysis.structured_json.observed_conditions} />
+                ) : null}
+                {lead.analysis.structured_json?.likely_scope?.length ? (
+                  <AnalysisList title="Likely scope" items={lead.analysis.structured_json.likely_scope} />
+                ) : null}
+                {lead.analysis.structured_json?.unknowns?.length ? (
+                  <AnalysisList title="Confirm on site" items={lead.analysis.structured_json.unknowns} warning />
+                ) : null}
+                {lead.analysis.structured_json?.safety_concerns?.length ? (
+                  <AnalysisList title="Safety flags" items={lead.analysis.structured_json.safety_concerns} warning />
+                ) : null}
                 {lead.analysis.confidence !== null && (
-                  <span style={{ fontSize: 11, color: C.faint }}>
+                  <div style={{ fontSize: 11, color: C.faint, marginTop: 12 }}>
                     Confidence {Math.round(lead.analysis.confidence * 100)}%
-                  </span>
+                    {lead.analysis.structured_json?.recommended_next_step === 'site_visit' && (
+                      <span style={{ color: '#D9A24A' }}> · Site visit recommended</span>
+                    )}
+                  </div>
                 )}
               </>
             ) : (
               <p style={{ fontSize: 13, color: C.faint, margin: 0, lineHeight: 1.6 }}>
-                Not analyzed yet — photo analysis lands in the next build.
+                No read yet. New intake is analyzed automatically, or start it here.
               </p>
+            )}
+            {lead.status !== 'analyzing' && (
+              <AnalyzeLeadButton leadId={lead.id} hasAnalysis={Boolean(lead.analysis)} />
+            )}
+            {lead.status === 'analyzing' && (
+              <p style={{ fontSize: 11, color: C.blue, margin: '10px 0 0' }}>Reading photos now…</p>
             )}
           </div>
         </section>
       </div>
     </main>
+  );
+}
+
+function AnalysisList({ title, items, warning = false }: { title: string; items: string[]; warning?: boolean }) {
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div style={{ fontSize: 10, letterSpacing: 1.2, textTransform: 'uppercase', color: warning ? '#D9A24A' : C.faint }}>
+        {title}
+      </div>
+      <ul style={{ color: C.muted, fontSize: 12, lineHeight: 1.55, margin: '5px 0 0', paddingLeft: 18 }}>
+        {items.map((item, index) => <li key={`${title}-${index}`}>{item}</li>)}
+      </ul>
+    </div>
   );
 }
