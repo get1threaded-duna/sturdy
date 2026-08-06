@@ -12,6 +12,7 @@ export type RateCardForm = {
   roundTo: string;
   outputFormat: string;
   logo: string;
+  signature: string;
   logoRatio: string;
   town: string;
   license: string;
@@ -20,7 +21,7 @@ export type RateCardForm = {
 export const RATE_CARD_DEFAULTS: RateCardForm = {
   businessName: '', phone: '', email: '', zip: '', standardRate: '', specialtyRate: '',
   serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
-  logo: '', logoRatio: '', town: '', license: '',
+  logo: '', signature: '', logoRatio: '', town: '', license: '',
 };
 
 // Merge over defaults so cards saved before a field existed don't drop it

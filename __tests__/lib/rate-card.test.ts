@@ -22,6 +22,7 @@ describe('parseRateCard', () => {
     expect(old.defaultMarkup).toBe('30');
     expect(old.roundTo).toBe('25');
     expect(old.outputFormat).toBe('scope_grouped');
+    expect(old.signature).toBe('');
     expect(old.town).toBe('');
     expect(old.license).toBe('');
   });

@@ -357,14 +357,14 @@ export default function Home() {
 
   // ── Rate card (the Sturdy brain) — stored in localStorage, no backend yet ───
   const [showSettings, setShowSettings] = useState(false);
-  const [rateCard, setRateCard] = useState({
-    businessName: '', phone: '', email: '', zip: '', logo: '', signature: '', standardRate: '', specialtyRate: '',
-    serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
-  });
+  const [rateCard, setRateCard] = useState(RATE_CARD_DEFAULTS);
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('forge_ratecard');
-      if (saved) { const r = JSON.parse(saved); setRateCard(r); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); }
+      const rateCard = parseRateCard(localStorage.getItem('forge_ratecard'));
+      if (rateCard) {
+        setRateCard(rateCard);
+        if (rateCard.defaultMarkup) setMarkup(Number(rateCard.defaultMarkup));
+      }
     } catch {}
   }, []);
   const saveRateCard = () => {
