@@ -2,22 +2,17 @@
 
 import { useState, useRef, useEffect } from 'react';
 import jsPDF from 'jspdf';
+import {
+  type EstimateResult, type EditItem, type EditDraft,
+  applyMarkup, estimateSubtotal, editDraftSubtotal, toEditDraft, commitEditDraft,
+} from '@/lib/estimate';
+import { formatPhone } from '@/lib/format';
+import { serializeDraft, parseDraft } from '@/lib/draft';
+import { RATE_CARD_DEFAULTS, parseRateCard, buildRateCardPayload } from '@/lib/rate-card';
 import { saveEstimate, loadLatestEstimate, updateEstimateCustomerName } from '@/lib/estimates/store';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Photo = { file: File; preview: string };
-type LineItem = { category: 'materials' | 'labor'; description: string; quantity: number; unit: string; unit_cost: number };
-type EstimateResult = { project_summary: string; line_items: LineItem[]; notes: string };
-
-// ── Edit mode — string-based draft so decimals type naturally ─────────────────
-type EditItem = {
-  category: 'materials' | 'labor';
-  description: string;
-  quantity: string;   // string while editing; parsed on commit
-  unit: string;
-  unit_cost: string;  // string while editing; parsed on commit
-};
-type EditDraft = { project_summary: string; notes: string; line_items: EditItem[] };
 
 // ── Design tokens ────────────────────────────────────────────────────────────
 const C = {
@@ -247,13 +242,8 @@ export default function Home() {
   const [markup, setMarkup] = useState(30);
   const [customerName, setCustomerName] = useState('');
   const [docType, setDocType] = useState<'estimate' | 'invoice'>('estimate');
-  // Row id of the persisted estimate, so we can update the customer name (typed
-  // on the review screen, after the estimate is first saved).
   const [savedEstimateId, setSavedEstimateId] = useState<string | null>(null);
 
-  // Read path: restore the signed-in Builder's most recent estimate so a quote
-  // created on one device is there on the next. No-op for signed-out users, so
-  // the anonymous experience is unchanged.
   useEffect(() => {
     let cancelled = false;
     loadLatestEstimate()
@@ -269,7 +259,6 @@ export default function Home() {
     return () => { cancelled = true; };
   }, []);
 
-  // Persist the customer name onto the already-saved estimate (called on blur).
   const persistCustomerName = () => {
     if (savedEstimateId) void updateEstimateCustomerName(savedEstimateId, customerName);
   };
@@ -283,17 +272,7 @@ export default function Home() {
   // Enter edit mode — snapshot the estimate into editable strings
   const startEdit = () => {
     if (!estimate) return;
-    setEdit({
-      project_summary: estimate.project_summary,
-      notes: estimate.notes || '',
-      line_items: estimate.line_items.map(it => ({
-        category: it.category,
-        description: it.description,
-        quantity: String(it.quantity),
-        unit: it.unit,
-        unit_cost: it.unit_cost.toFixed(2),
-      })),
-    });
+    setEdit(toEditDraft(estimate));
     setEditMode(true);
     Hx.soft();
   };
@@ -301,21 +280,9 @@ export default function Home() {
   // Commit — parse strings, drop empty lines, write back to the real estimate
   const commitEdit = () => {
     if (!edit) return;
-    const items = edit.line_items
-      .filter(it => it.description.trim())
-      .map(it => ({
-        category: it.category,
-        description: it.description.trim(),
-        quantity: Math.max(0, parseFloat(it.quantity) || 0),
-        unit: it.unit.trim() || 'ea',
-        unit_cost: Math.max(0, parseFloat(it.unit_cost) || 0),
-      }));
-    if (items.length === 0) { cancelEdit(); return; } // never commit an empty estimate
-    setEstimate({
-      project_summary: edit.project_summary.trim() || estimate!.project_summary,
-      notes: edit.notes.trim(),
-      line_items: items,
-    });
+    const next = commitEditDraft(edit, estimate!.project_summary);
+    if (!next) { cancelEdit(); return; } // never commit an empty estimate
+    setEstimate(next);
     setEditMode(false);
     setEdit(null);
     Hx.success(); // "Done well"
@@ -341,26 +308,24 @@ export default function Home() {
   };
 
   // Live subtotal while editing (from draft strings)
-  const editSubtotal = edit
-    ? edit.line_items.reduce((s, it) => s + (parseFloat(it.quantity) || 0) * (parseFloat(it.unit_cost) || 0), 0)
-    : 0;
+  const editSubtotal = edit ? editDraftSubtotal(edit.line_items) : 0;
 
   // ── Draft persistence ─────────────────────────────────────────────────────────
   // Auto-save whenever the committed estimate, markup, or customer changes
   useEffect(() => {
     if (!estimate) return;
     try {
-      localStorage.setItem('forge_draft', JSON.stringify({ estimate, markup, customerName, savedAt: Date.now() }));
+      localStorage.setItem('forge_draft', serializeDraft({ estimate, markup, customerName }));
     } catch {}
   }, [estimate, markup, customerName]);
 
   const resumeDraft = () => {
     try {
-      const d = JSON.parse(localStorage.getItem('forge_draft') || 'null');
-      if (d?.estimate?.line_items?.length) {
+      const d = parseDraft(localStorage.getItem('forge_draft'));
+      if (d) {
         setEstimate(d.estimate);
-        setMarkup(typeof d.markup === 'number' ? d.markup : 30);
-        setCustomerName(d.customerName || '');
+        setMarkup(d.markup);
+        setCustomerName(d.customerName);
         Hx.progress(); // "Moving forward"
       }
     } catch {}
@@ -414,13 +379,13 @@ export default function Home() {
   // ── Rate card (the Sturdy brain) — stored in localStorage, no backend yet ───
   const [showSettings, setShowSettings] = useState(false);
   const [rateCard, setRateCard] = useState({
-    businessName: '', phone: '', email: '', zip: '', logo: '', signature: '', standardRate: '', specialtyRate: '',
-    serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
+    ...RATE_CARD_DEFAULTS,
+    signature: '',
   });
   useEffect(() => {
     try {
       const saved = localStorage.getItem('forge_ratecard');
-      if (saved) { const r = JSON.parse(saved); setRateCard(r); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); }
+      if (saved) { const r = parseRateCard(saved); if (r) { setRateCard(prev => ({ ...prev, ...r })); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); } }
     } catch {}
   }, []);
   const saveRateCard = () => {
@@ -527,23 +492,12 @@ export default function Home() {
   const handleGenerate = async () => {
     Hx.soft(); setIsGenerating(true); setGenerateError(null); setEstimate(null);
     try {
-      const rcPayload = {
-        businessName: rateCard.businessName || undefined,
-        zip: rateCard.zip || undefined,
-        standardRate: rateCard.standardRate ? Number(rateCard.standardRate) : undefined,
-        specialtyRate: rateCard.specialtyRate ? Number(rateCard.specialtyRate) : undefined,
-        serviceCallMin: rateCard.serviceCallMin ? Number(rateCard.serviceCallMin) : undefined,
-        roundTo: rateCard.roundTo ? Number(rateCard.roundTo) : undefined,
-        outputFormat: rateCard.outputFormat,
-      };
+      const rcPayload = buildRateCardPayload(rateCard);
       const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes, rateCard: rcPayload }) });
       const r = await res.json();
       if (r.estimate) {
         Hx.success();
         setEstimate(r.estimate);
-        // Write path: persist to Supabase (no-op when signed out). Fire-and-
-        // forget — a failed save must never block the Builder seeing the quote.
-        // Capture the row id so a later customer-name edit updates this estimate.
         setSavedEstimateId(null);
         saveEstimate(r.estimate, markup, customerName)
           .then(id => { if (id) setSavedEstimateId(id); })
@@ -567,8 +521,8 @@ export default function Home() {
     setEditMode(false); setEdit(null); setDiscardArm(false);
   };
 
-  const withMarkup = (cost: number) => cost * (1 + markup / 100);
-  const subtotal = estimate ? estimate.line_items.reduce((s, i) => s + i.quantity * i.unit_cost, 0) : 0;
+  const withMarkup = (cost: number) => applyMarkup(cost, markup);
+  const subtotal = estimate ? estimateSubtotal(estimate.line_items) : 0;
   const total = withMarkup(subtotal);
 
   const generatePDF = () => {
