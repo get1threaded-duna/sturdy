@@ -101,7 +101,7 @@ test('edits a line item and the total follows through commit', async ({ page }) 
 test('sends the estimate and increments the saved quote count', async ({ page }) => {
   await reachEstimate(page);
 
-  await expect(page.evaluate(() => localStorage.getItem('forge_quote_count'))).resolves.toBeNull();
+  await expect(page.evaluate(() => localStorage.getItem('sturdy_quote_count'))).resolves.toBeNull();
 
   await page.getByRole('button', { name: /SEND ESTIMATE/ }).click();
 
@@ -110,14 +110,14 @@ test('sends the estimate and increments the saved quote count', async ({ page })
   // ...the PDF was opened...
   await expect(page.evaluate(() => (window as unknown as { __opened: number }).__opened)).resolves.toBe(1);
   // ...and the quote count persisted.
-  await expect(page.evaluate(() => localStorage.getItem('forge_quote_count'))).resolves.toBe('1');
+  await expect(page.evaluate(() => localStorage.getItem('sturdy_quote_count'))).resolves.toBe('1');
 });
 
 test('persists a draft and offers to resume it after reload', async ({ page }) => {
   await reachEstimate(page);
 
   // The auto-saved draft should be in localStorage.
-  const draft = await page.evaluate(() => localStorage.getItem('forge_draft'));
+  const draft = await page.evaluate(() => localStorage.getItem('sturdy_draft'));
   expect(draft).toContain('project_summary');
 
   // Reload lands on the capture screen (onboarding already complete) with a

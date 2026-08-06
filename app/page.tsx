@@ -24,6 +24,30 @@ const C = {
 const F = { display: "'Bebas Neue', sans-serif", body: "'Barlow', sans-serif", mono: "'DM Mono', monospace" };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+const STORAGE_KEYS = {
+  onboarded: 'sturdy_onboarded',
+  quoteCount: 'sturdy_quote_count',
+  draft: 'sturdy_draft',
+  rateCard: 'sturdy_ratecard',
+} as const;
+
+// Keep this bridge for one release so existing users retain settings and drafts.
+const migrateLegacyStorage = () => {
+  const legacyKeys: Record<keyof typeof STORAGE_KEYS, string> = {
+    onboarded: 'forge_onboarded',
+    quoteCount: 'forge_quote_count',
+    draft: 'forge_draft',
+    rateCard: 'forge_ratecard',
+  };
+  for (const key of Object.keys(STORAGE_KEYS) as Array<keyof typeof STORAGE_KEYS>) {
+    const nextKey = STORAGE_KEYS[key];
+    if (localStorage.getItem(nextKey) === null) {
+      const legacyValue = localStorage.getItem(legacyKeys[key]);
+      if (legacyValue !== null) localStorage.setItem(nextKey, legacyValue);
+    }
+  }
+};
+
 const compressImage = (file: File, maxPx = 1024): Promise<string> =>
   new Promise(resolve => {
     const img = new Image(); const url = URL.createObjectURL(file);
@@ -182,10 +206,11 @@ export default function Home() {
   const [step, setStep] = useState(0);
   const [splashIn, setSplashIn] = useState(false);
   useEffect(() => {
-    const alreadyOnboarded = !!localStorage.getItem('forge_onboarded');
-    const savedCount = parseInt(localStorage.getItem('forge_quote_count') || '0', 10);
+    migrateLegacyStorage();
+    const alreadyOnboarded = !!localStorage.getItem(STORAGE_KEYS.onboarded);
+    const savedCount = parseInt(localStorage.getItem(STORAGE_KEYS.quoteCount) || '0', 10);
     setQuoteCount(savedCount);
-    setHasDraft(!!localStorage.getItem('forge_draft'));
+    setHasDraft(!!localStorage.getItem(STORAGE_KEYS.draft));
     if (alreadyOnboarded) {
       setShowReturnFlash(true);
       // count-up animation
@@ -200,7 +225,7 @@ export default function Home() {
     }
   }, []);
   useEffect(() => { if (onboarded === false && step === 0) { const t = setTimeout(() => setSplashIn(true), 60); return () => clearTimeout(t); } }, [onboarded, step]);
-  const completeOnboarding = () => { localStorage.setItem('forge_onboarded', 'true'); setOnboarded(true); };
+  const completeOnboarding = () => { localStorage.setItem(STORAGE_KEYS.onboarded, 'true'); setOnboarded(true); };
 
   // Keyboard height — fixed calculation: innerHeight minus visual viewport height
   const [kbH, setKbH] = useState(0);
@@ -315,13 +340,13 @@ export default function Home() {
   useEffect(() => {
     if (!estimate) return;
     try {
-      localStorage.setItem('forge_draft', serializeDraft({ estimate, markup, customerName }));
+      localStorage.setItem(STORAGE_KEYS.draft, serializeDraft({ estimate, markup, customerName }));
     } catch {}
   }, [estimate, markup, customerName]);
 
   const resumeDraft = () => {
     try {
-      const d = parseDraft(localStorage.getItem('forge_draft'));
+      const d = parseDraft(localStorage.getItem(STORAGE_KEYS.draft));
       if (d) {
         setEstimate(d.estimate);
         setMarkup(d.markup);
@@ -339,7 +364,7 @@ export default function Home() {
       Hx.soft();
       return;
     }
-    try { localStorage.removeItem('forge_draft'); } catch {}
+    try { localStorage.removeItem(STORAGE_KEYS.draft); } catch {}
     setHasDraft(false);
     setEstimate(null);
     setEditMode(false);
@@ -384,12 +409,12 @@ export default function Home() {
   });
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('forge_ratecard');
+      const saved = localStorage.getItem(STORAGE_KEYS.rateCard);
       if (saved) { const r = parseRateCard(saved); if (r) { setRateCard(prev => ({ ...prev, ...r })); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); } }
     } catch {}
   }, []);
   const saveRateCard = () => {
-    localStorage.setItem('forge_ratecard', JSON.stringify(rateCard));
+    localStorage.setItem(STORAGE_KEYS.rateCard, JSON.stringify(rateCard));
     if (rateCard.defaultMarkup) setMarkup(Number(rateCard.defaultMarkup));
     Hx.success(); setShowSettings(false);
   };
@@ -629,7 +654,7 @@ export default function Home() {
     // track quote count for returning-user animation
     const next = quoteCount + 1;
     setQuoteCount(next);
-    localStorage.setItem('forge_quote_count', String(next));
+    localStorage.setItem(STORAGE_KEYS.quoteCount, String(next));
   };
 
   // Loading
@@ -645,30 +670,30 @@ export default function Home() {
     <main style={{ background: C.bg, minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
       <GlobalStyles />
       <style>{`
-        @keyframes forgeIn { 0%{opacity:0;transform:scale(0.4) rotate(-8deg)} 60%{opacity:1;transform:scale(1.08) rotate(1deg)} 80%{transform:scale(0.97) rotate(0deg)} 100%{transform:scale(1) rotate(0deg)} }
+        @keyframes sturdyIn { 0%{opacity:0;transform:scale(0.4) rotate(-8deg)} 60%{opacity:1;transform:scale(1.08) rotate(1deg)} 80%{transform:scale(0.97) rotate(0deg)} 100%{transform:scale(1) rotate(0deg)} }
         @keyframes wordIn { 0%{opacity:0;transform:translateY(18px)} 100%{opacity:1;transform:translateY(0)} }
         @keyframes barFill { 0%{width:0%} 100%{width:100%} }
         @keyframes countUp { 0%{opacity:0;transform:translateY(10px)} 100%{opacity:1;transform:translateY(0)} }
         @keyframes slamDown { 0%{opacity:1;transform:translateY(0) scale(1)} 100%{opacity:0;transform:translateY(120px) scale(0.92)} }
         @keyframes glowPulse { 0%,100%{box-shadow:0 0 0px transparent} 50%{box-shadow:0 0 48px rgba(196,94,39,0.45)} }
         .return-wrap { animation: ${returnFlashOut ? 'slamDown 0.45s cubic-bezier(0.4,0,1,1) forwards' : 'none'} }
-        .forge-mark { animation: forgeIn 0.55s cubic-bezier(0.16,1,0.3,1) forwards, glowPulse 1.1s ease 0.5s infinite }
-        .forge-word { animation: wordIn 0.45s cubic-bezier(0.16,1,0.3,1) 0.35s both }
-        .forge-count { animation: countUp 0.4s cubic-bezier(0.16,1,0.3,1) 0.55s both }
-        .forge-bar { animation: barFill 1.3s cubic-bezier(0.4,0,0.2,1) 0.2s both }
+        .sturdy-mark { animation: sturdyIn 0.55s cubic-bezier(0.16,1,0.3,1) forwards, glowPulse 1.1s ease 0.5s infinite }
+        .sturdy-word { animation: wordIn 0.45s cubic-bezier(0.16,1,0.3,1) 0.35s both }
+        .sturdy-count { animation: countUp 0.4s cubic-bezier(0.16,1,0.3,1) 0.55s both }
+        .sturdy-bar { animation: barFill 1.3s cubic-bezier(0.4,0,0.2,1) 0.2s both }
       `}</style>
       <div className="return-wrap" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20 }}>
         {/* S mark */}
-        <div className="forge-mark" style={{ width: 88, height: 88, borderRadius: 22, background: 'linear-gradient(160deg,#141D2A,#05080C)', display: 'grid', placeItems: 'center', border: '1px solid #1E2A3A' }}>
+        <div className="sturdy-mark" style={{ width: 88, height: 88, borderRadius: 22, background: 'linear-gradient(160deg,#141D2A,#05080C)', display: 'grid', placeItems: 'center', border: '1px solid #1E2A3A' }}>
           <svg width="56" height="56" viewBox="0 0 1024 1024">
             <defs><linearGradient id="rf" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stopColor="#E78440"/><stop offset="0.5" stopColor="#C45E27"/><stop offset="1" stopColor="#A23F18"/></linearGradient></defs>
             <path d="M 700 360 C 700 296 556 280 466 318 C 354 362 354 472 512 514 C 670 556 670 664 558 706 C 468 742 324 726 324 664" fill="none" stroke="url(#rf)" strokeWidth="124" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
         </div>
         {/* wordmark */}
-        <div className="forge-word" style={{ fontFamily: F.display, fontSize: 38, letterSpacing: 6, color: C.text }}>STURDY</div>
+        <div className="sturdy-word" style={{ fontFamily: F.display, fontSize: 38, letterSpacing: 6, color: C.text }}>STURDY</div>
         {/* quote count */}
-        <div className="forge-count" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+        <div className="sturdy-count" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
           <span style={{ fontFamily: F.mono, fontSize: 48, fontWeight: 600, color: C.orange, lineHeight: 1 }}>{countDisplay}</span>
           <span style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, color: C.muted, textTransform: 'uppercase' }}>
             {quoteCount === 1 ? 'quote generated' : 'quotes generated'}
@@ -676,7 +701,7 @@ export default function Home() {
         </div>
         {/* progress bar */}
         <div style={{ width: 160, height: 2, background: '#1A2030', borderRadius: 2, overflow: 'hidden', marginTop: 8 }}>
-          <div className="forge-bar" style={{ height: '100%', background: `linear-gradient(90deg, ${C.blue}, ${C.orange})`, borderRadius: 2 }} />
+          <div className="sturdy-bar" style={{ height: '100%', background: `linear-gradient(90deg, ${C.blue}, ${C.orange})`, borderRadius: 2 }} />
         </div>
       </div>
     </main>
