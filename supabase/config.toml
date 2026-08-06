@@ -1,0 +1,13 @@
+# Minimal Supabase config. The CLI fills unspecified sections with defaults.
+# If your CLI version rejects this, run `supabase init` to regenerate a full
+# config.toml, then keep the migrations in supabase/migrations/.
+project_id = "sturdy-forge-mvp"
+
+[db]
+major_version = 15
+
+[auth]
+enabled = true
+# Local dev only. Set real values via the dashboard / env in hosted projects.
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/auth/callback"]
