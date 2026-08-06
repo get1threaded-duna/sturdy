@@ -1,5 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { analyzeLead } from '@/lib/lead-analysis';
+
+export const maxDuration = 60;
 
 // Stage 1 — client intake. PUBLIC and ANONYMOUS: a homeowner submits photos with
 // no account (login friction kills intake conversion). Because there is no session,
@@ -166,6 +169,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Your photos didn’t upload. Please try again.' }, { status: 502 });
   }
 
-  // Stage 2 (AI analysis) picks up from status 'new' and moves it to 'analyzing'.
+  // Run Stage 2 after the homeowner has their response. `after` keeps the
+  // serverless invocation alive without making intake wait on Claude.
+  if (process.env.ANTHROPIC_API_KEY) {
+    after(async () => {
+      try {
+        await analyzeLead(leadId, builderId);
+      } catch (error) {
+        console.error('Lead photo analysis failed:', error);
+      }
+    });
+  }
+
   return NextResponse.json({ ok: true, leadId, photos: rows.length });
 }
