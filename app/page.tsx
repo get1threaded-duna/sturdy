@@ -180,13 +180,6 @@ export default function Home() {
   const [countDisplay, setCountDisplay] = useState(0);
   const [step, setStep] = useState(0);
   const [splashIn, setSplashIn] = useState(false);
-
-  // ── Edit mode + draft persistence ─────────────────────────────────────────────
-  const [editMode, setEditMode] = useState(false);
-  const [edit, setEdit] = useState<EditDraft | null>(null);
-  const [discardArm, setDiscardArm] = useState(false);   // two-tap discard safety
-  const [hasDraft, setHasDraft] = useState(false);        // shows resume chip
-
   useEffect(() => {
     const alreadyOnboarded = !!localStorage.getItem('forge_onboarded');
     const savedCount = parseInt(localStorage.getItem('forge_quote_count') || '0', 10);
@@ -247,6 +240,13 @@ export default function Home() {
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [markup, setMarkup] = useState(30);
   const [customerName, setCustomerName] = useState('');
+  const [docType, setDocType] = useState<'estimate' | 'invoice'>('estimate');
+
+  // ── Edit mode + draft persistence ─────────────────────────────────────────────
+  const [editMode, setEditMode] = useState(false);
+  const [edit, setEdit] = useState<EditDraft | null>(null);
+  const [discardArm, setDiscardArm] = useState(false);   // two-tap discard safety
+  const [hasDraft, setHasDraft] = useState(false);        // shows resume chip
 
   // Enter edit mode — snapshot the estimate into editable strings
   const startEdit = () => {
@@ -357,12 +357,14 @@ export default function Home() {
 
   // ── Rate card (the Sturdy brain) — stored in localStorage, no backend yet ───
   const [showSettings, setShowSettings] = useState(false);
-  const [rateCard, setRateCard] = useState(RATE_CARD_DEFAULTS);
+  const [rateCard, setRateCard] = useState({
+    businessName: '', phone: '', email: '', zip: '', logo: '', signature: '', standardRate: '', specialtyRate: '',
+    serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
+  });
   useEffect(() => {
     try {
-      // merged over defaults so cards saved before a field existed don't drop it
-      const r = parseRateCard(localStorage.getItem('forge_ratecard'));
-      if (r) { setRateCard(r); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); }
+      const saved = localStorage.getItem('forge_ratecard');
+      if (saved) { const r = JSON.parse(saved); setRateCard(r); if (r.defaultMarkup) setMarkup(Number(r.defaultMarkup)); }
     } catch {}
   }, []);
   const saveRateCard = () => {
@@ -371,32 +373,41 @@ export default function Home() {
     Hx.success(); setShowSettings(false);
   };
   const rcSet = (k: string, v: string) => setRateCard(prev => ({ ...prev, [k]: v }));
-
-  // Logo upload — kept as PNG so transparent backgrounds survive onto the white PDF
+  // Logo upload — compress to a small data URL stored in the rate card (localStorage)
   const handleLogoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
-    if (f.size > 10 * 1024 * 1024) { alert('That file is too big — keep your logo under 10 MB.'); return; }
-    const img = new Image(); const url = URL.createObjectURL(f);
-    img.onload = () => {
-      if (Math.max(img.width, img.height) < 100) {
-        URL.revokeObjectURL(url);
-        alert('That image is too small to print clearly — use a logo at least 300 px wide.');
-        return;
-      }
-      const s = Math.min(1, 512 / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      setRateCard(prev => ({ ...prev, logo: c.toDataURL('image/png'), logoRatio: String(c.width / c.height) }));
-      Hx.progress();
+    const file = e.target.files?.[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 320; let { width, height } = img;
+        if (width > max || height > max) { const s = max / Math.max(width, height); width *= s; height *= s; }
+        const c = document.createElement('canvas'); c.width = width; c.height = height;
+        const ctx = c.getContext('2d');
+        if (ctx) { ctx.drawImage(img, 0, 0, width, height); rcSet('logo', c.toDataURL('image/png')); Hx.success(); }
+      };
+      img.src = reader.result as string;
     };
-    img.onerror = () => { URL.revokeObjectURL(url); alert('Could not read that image. Try a PNG or JPG.'); };
-    img.src = url;
+    reader.readAsDataURL(file);
   };
-  const removeLogo = () => { setRateCard(prev => ({ ...prev, logo: '', logoRatio: '' })); Hx.soft(); };
+  // Signature upload — stamped above the "Authorized by" line on estimates.
+  // Signatures tend to be wide and short, so allow more width than the logo.
+  const handleSignatureSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 480; let { width, height } = img;
+        if (width > max || height > max) { const s = max / Math.max(width, height); width *= s; height *= s; }
+        const c = document.createElement('canvas'); c.width = width; c.height = height;
+        const ctx = c.getContext('2d');
+        if (ctx) { ctx.drawImage(img, 0, 0, width, height); rcSet('signature', c.toDataURL('image/png')); Hx.success(); }
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -418,19 +429,32 @@ export default function Home() {
     Hx.soft();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      // Pick a container Whisper decodes reliably. iOS Safari only offers mp4/aac;
+      // Chrome/Android offer webm/opus. Choosing explicitly avoids the silent-decode bug.
+      const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/mpeg'];
+      const chosen = preferred.find(t => (window as any).MediaRecorder?.isTypeSupported?.(t)) || '';
+      const recorder = chosen ? new MediaRecorder(stream, { mimeType: chosen }) : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
       recorder.onstop = async () => {
-        const mt = recorder.mimeType || 'audio/mp4';
+        const mt = recorder.mimeType || chosen || 'audio/mp4';
         const blob = new Blob(chunksRef.current, { type: mt });
         setAudioBlob(blob); stream.getTracks().forEach(t => t.stop());
+        // Guard: too little audio data means the mic captured nothing usable.
+        if (blob.size < 2000) { setTranscribeError("Didn't catch that — hold the phone closer and try again."); return; }
         setIsTranscribing(true); setTranscribeError(null); setTranscript('');
-        const fd = new FormData(); fd.append('audio', blob, `rec.${mt.includes('webm') ? 'webm' : 'm4a'}`);
+        const ext = mt.includes('webm') ? 'webm' : mt.includes('mpeg') ? 'mp3' : 'mp4';
+        const fd = new FormData(); fd.append('audio', blob, `rec.${ext}`);
         try {
           const res = await fetch('/api/transcribe', { method: 'POST', body: fd });
           const r = await res.json();
-          if (r.text) setTranscript(r.text); else setTranscribeError(r.error || 'Try again');
+          const clean = (r.text || '').trim();
+          // Whisper hallucinates short filler ("Thank you", "you", ".") on silent/undecodable audio.
+          const junk = ['thank you', 'thanks for watching', 'you', '.', 'thank you.', 'bye', 'thank you for watching'];
+          if (!clean || junk.includes(clean.toLowerCase())) {
+            setTranscribeError("Didn't catch clear speech — re-record and describe the job out loud.");
+          } else if (r.text) { setTranscript(clean); }
+          else { setTranscribeError(r.error || 'Try again'); }
         } catch { setTranscribeError('Network error. Try again.'); }
         finally { setIsTranscribing(false); }
       };
@@ -450,7 +474,14 @@ export default function Home() {
       const rcPayload = buildRateCardPayload(rateCard);
       const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes, rateCard: rcPayload }) });
       const r = await res.json();
-      if (r.estimate) { Hx.success(); setEstimate(r.estimate); } else setGenerateError(r.error || 'Something went wrong');
+      if (r.estimate) { Hx.success(); setEstimate(r.estimate); }
+      else {
+        // Never show raw JSON or technical dumps to a Builder
+        const msg = r.error && !/[{}"]|error_type|overloaded_error|request_id/i.test(r.error)
+          ? r.error
+          : "Sturdy hit a busy moment. Tap Generate again — your photos and voice note are saved.";
+        setGenerateError(msg);
+      }
     } catch { setGenerateError('Network error. Try again.'); }
     finally { setIsGenerating(false); }
   };
@@ -468,42 +499,39 @@ export default function Home() {
 
   const generatePDF = () => {
     if (!estimate) return;
+    const isInvoice = docType === 'invoice';
     const doc = new jsPDF(); const W = doc.internal.pageSize.getWidth();
-    // ── Header — letterhead split: brand left, contact stacked right ──
-    // Brand is the logo if uploaded, else business name; 'STURDY' only as last resort.
-    let logoDrawn = false;
+    // ── Header: the contractor's business is the brand, not ours ──
+    const biz = (rateCard.businessName || 'STURDY').toUpperCase();
+    let nameX = 20;
     if (rateCard.logo) {
-      const ratio = parseFloat(rateCard.logoRatio) || 3;
-      let lh = 13, lw = lh * ratio;
-      if (lw > 70) { lw = 70; lh = lw / ratio; }
-      try { doc.addImage(rateCard.logo, 'PNG', 20, 10, lw, lh); logoDrawn = true; } catch {}
+      try {
+        // Logo top-left; keep aspect ratio within a 22mm box
+        const props = doc.getImageProperties(rateCard.logo);
+        const box = 20; const ratio = props.width / props.height;
+        const lw = ratio >= 1 ? box : box * ratio;
+        const lh = ratio >= 1 ? box / ratio : box;
+        doc.addImage(rateCard.logo, 'PNG', 20, 10, lw, lh);
+        nameX = 20 + lw + 6; // business name sits to the right of the logo
+      } catch { nameX = 20; }
     }
-    if (!logoDrawn) {
-      const biz = (rateCard.businessName || 'STURDY').toUpperCase();
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(20); doc.text(biz, 20, 20);
-    }
-    // Town prints as "Fredericksburg, VA 22405"; no town, no location line — a bare ZIP is data, not an address
-    const location = rateCard.town.trim() ? [rateCard.town.trim(), rateCard.zip.trim()].filter(Boolean).join(' ') : '';
-    const contactLines = [formatPhone(rateCard.phone), rateCard.email.trim(), location].filter(Boolean);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110);
-    contactLines.forEach((line, i) => doc.text(line, W - 20, 13 + i * 4.5, { align: 'right' }));
-    doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, 27, W - 20, 27);
-
-    // Meta band: estimate number, date, customer, license — one quiet strip under the rule
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(74, 144, 217); doc.text('ESTIMATE', 20, 32.5);
-    const metaX = 20 + doc.getTextWidth('ESTIMATE') + 3;
-    const estNo = '#' + new Date().toISOString().slice(2, 10).replace(/-/g, '');
-    const meta = [estNo, new Date().toLocaleDateString(), customerName && `Prepared for: ${customerName}`, rateCard.license.trim()].filter(Boolean).join('   ·   ');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(rateCard.logo ? 18 : 22); doc.setTextColor(20);
+    doc.text(biz, nameX, rateCard.logo ? 22 : 20);
+    const contact = [rateCard.phone, rateCard.email, rateCard.zip && `ZIP ${rateCard.zip}`].filter(Boolean).join('   ·   ');
+    if (contact) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(130); doc.text(contact, nameX, rateCard.logo ? 28 : 26); }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(isInvoice ? 196 : 74, isInvoice ? 94 : 144, isInvoice ? 39 : 217);
+    doc.text(isInvoice ? 'INVOICE' : 'ESTIMATE', W - 20, 18, { align: 'right' });
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
-    const metaLines = doc.splitTextToSize(meta, W - 20 - metaX);
-    doc.text(metaLines, metaX, 32.5);
-    const headBottom = 32.5 + (metaLines.length - 1) * 4;
+    const docNo = (isInvoice ? 'INV-' : 'EST-') + new Date().toISOString().slice(2, 10).replace(/-/g, '');
+    doc.text(`${docNo}   ${new Date().toLocaleDateString()}`, W - 20, 24, { align: 'right' });
+    if (customerName) doc.text(`${isInvoice ? 'Bill to' : 'Prepared for'}: ${customerName}`, W - 20, 29, { align: 'right' });
+    doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, 33, W - 20, 33);
 
-    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SUMMARY', 22, headBottom + 8.5);
+    doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SUMMARY', 22, 42);
     doc.setTextColor(80); doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
     const sum = doc.splitTextToSize(estimate.project_summary, W - 40);
-    doc.text(sum, 22, headBottom + 14.5);
-    let y = headBottom + 14.5 + sum.length * 5 + 8;
+    doc.text(sum, 22, 48);
+    let y = 48 + sum.length * 5 + 8;
     doc.setTextColor(74, 144, 217); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.text('SCOPE OF WORK', 22, y); y += 4;
     doc.setDrawColor(220); doc.setLineWidth(0.3); doc.line(20, y, W - 20, y); y += 6;
     for (const item of estimate.line_items) {
@@ -517,22 +545,55 @@ export default function Home() {
     }
     y += 2; doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, y, W - 20, y); y += 9;
     doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(30);
-    doc.text('Total Estimate', 22, y); doc.text(`$${total.toFixed(2)}`, W - 20, y, { align: 'right' });
+    doc.text(isInvoice ? 'Amount Due' : 'Total Estimate', 22, y); doc.text(`$${total.toFixed(2)}`, W - 20, y, { align: 'right' });
     y += 6; doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
-    doc.text('Valid for 30 days from the date above.', 22, y);
+    doc.text(isInvoice ? 'Payment due within 30 days of the date above.' : 'Valid for 30 days from the date above.', 22, y);
     if (estimate.notes) {
       y += 11; doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(150);
       const nl = doc.splitTextToSize(`Note: ${estimate.notes}`, W - 40);
       doc.text(nl, 22, y); y += nl.length * 4;
     }
     y += 16; if (y > 250) { doc.addPage(); y = 30; }
-    doc.setDrawColor(170); doc.setLineWidth(0.4); doc.line(22, y, 95, y); doc.line(118, y, W - 20, y);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
-    doc.text('Approved by (signature)', 22, y + 4); doc.text('Date', 118, y + 4);
+    if (isInvoice) {
+      // Invoice: payment acknowledgment line instead of approval signature
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(90);
+      doc.text('Thank you for your business.', 22, y);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(140);
+      doc.text('Please remit payment by the due date above. Contact us with any questions about this invoice.', 22, y + 6);
+    } else {
+      // Estimate: the Builder authorizes the quote they're sending. Customer acceptance
+      // happens over whatever channel they're already using (text/email), so the document
+      // carries no customer signature line — just the Builder's own sign-off.
+      // Size the signature first so we can reserve exactly the headroom it needs above the
+      // line — a tall/vertical signature prints large instead of shrinking to fit a short slot.
+      let sigW = 0, sigH = 0;
+      if (rateCard.signature) {
+        try {
+          const props = doc.getImageProperties(rateCard.signature);
+          const maxW = 58, maxH = 22, ratio = props.width / props.height;
+          sigW = maxW; sigH = maxW / ratio;
+          if (sigH > maxH) { sigH = maxH; sigW = maxH * ratio; }
+        } catch { sigW = 0; sigH = 0; /* bad image data — fall back to a blank line */ }
+      }
+      const lineY = y + Math.max(12, sigH + 3);
+      // Stamp the Builder's signature above the "Authorized by" line, if uploaded.
+      if (sigW > 0) {
+        try { doc.addImage(rateCard.signature, 'PNG', 20, lineY - sigH - 1, sigW, sigH); } catch { /* skip */ }
+      }
+      // Authorization date — prefilled with today's send date, above the date line.
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(60);
+      doc.text(new Date().toLocaleDateString(), 90, lineY - 1.5);
+      doc.setDrawColor(170); doc.setLineWidth(0.4);
+      doc.line(20, lineY, 82, lineY);        // Authorized by (Builder)
+      doc.line(90, lineY, 152, lineY);       // Date
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120);
+      doc.text('Authorized by', 20, lineY + 4);
+      doc.text('Date', 90, lineY + 4);
+    }
 
     const H = doc.internal.pageSize.getHeight();
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(190);
-    doc.text('This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
+    doc.text(isInvoice ? 'Invoice   ·   Prepared with Sturdy' : 'This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
     window.open(URL.createObjectURL(doc.output('blob')), '_blank');
     Hx.confirm();
     setSendSuccess(true);
@@ -831,18 +892,18 @@ export default function Home() {
             </div>
           </div>
           {!editMode ? (
-            /* ── READ MODE — existing rendering, unchanged ── */
+            /* ── READ MODE ── */
             estimate.line_items.map((item, i) => (
               <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', padding: '12px 0', borderBottom: `1px solid ${C.elev}`, animation: `lineItemReveal ${DUR.standard} ${SPRING.enter} ${180 + i * 65}ms both`, transition: `background ${DUR.quick} ${SPRING.gentle}` }}>
-              <div style={{ flex: 1, marginRight: 12 }}>
-                <p style={{ fontSize: 13, color: '#C8D0D8', margin: '0 0 3px', lineHeight: 1.5 }}>{item.description}</p>
-                <p style={{ fontFamily: F.mono, fontSize: 11, color: C.faint, margin: 0 }}>{item.quantity} {item.unit} × ${item.unit_cost.toFixed(2)}</p>
+                <div style={{ flex: 1, marginRight: 12 }}>
+                  <p style={{ fontSize: 13, color: '#C8D0D8', margin: '0 0 3px', lineHeight: 1.5 }}>{item.description}</p>
+                  <p style={{ fontFamily: F.mono, fontSize: 11, color: C.faint, margin: 0 }}>{item.quantity} {item.unit} × ${item.unit_cost.toFixed(2)}</p>
+                </div>
+                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <p style={{ fontFamily: F.mono, fontSize: 13, color: C.text, margin: '0 0 4px' }}>${withMarkup(item.quantity * item.unit_cost).toFixed(2)}</p>
+                  <span style={{ fontSize: 9, letterSpacing: 1, textTransform: 'uppercase' as const, padding: '2px 6px', borderRadius: 3, background: item.category === 'labor' ? C.blueDim : C.orangeDim, color: item.category === 'labor' ? C.blue : C.orange }}>{item.category}</span>
+                </div>
               </div>
-              <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                <p style={{ fontFamily: F.mono, fontSize: 13, color: C.text, margin: '0 0 4px' }}>${withMarkup(item.quantity * item.unit_cost).toFixed(2)}</p>
-                <span style={{ fontSize: 9, letterSpacing: 1, textTransform: 'uppercase' as const, padding: '2px 6px', borderRadius: 3, background: item.category === 'labor' ? C.blueDim : C.orangeDim, color: item.category === 'labor' ? C.blue : C.orange }}>{item.category}</span>
-              </div>
-            </div>
             ))
           ) : edit && (
             /* ── EDIT MODE ── */
@@ -948,9 +1009,17 @@ export default function Home() {
             <p style={{ fontSize: 11, color: C.faint, margin: 0, lineHeight: 1.5 }}>{estimate.notes}</p>
           </div>
         )}
+        {/* Document type toggle — estimate vs invoice (hidden while editing) */}
+        {!editMode && (
+          <div style={{ display: 'flex', gap: 4, background: C.surf, border: `1px solid ${C.border}`, borderRadius: 12, padding: 4, marginBottom: 14, animation: 'fadeUp 0.3s ease 0.4s both' }}>
+            {(['estimate', 'invoice'] as const).map(t => (
+              <PressButton key={t} onClick={() => { Hx.soft(); setDocType(t); }} style={{ flex: 1, padding: '10px', borderRadius: 8, border: 'none', background: docType === t ? C.orange : 'transparent', color: docType === t ? '#F5EEE8' : C.faint, fontFamily: F.mono, fontSize: 11, letterSpacing: 2, textTransform: 'uppercase' as const, fontWeight: 700, transition: `all ${DUR.quick} ${SPRING.gentle}` }}>{t}</PressButton>
+            ))}
+          </div>
+        )}
         <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '16px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, animation: `springIn ${DUR.deliberate} ${SPRING.bounce} 0.42s both` }}>
           <div>
-            <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, textTransform: 'uppercase' as const, color: C.faint, marginBottom: 3 }}>Total Estimate</div>
+            <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, textTransform: 'uppercase' as const, color: C.faint, marginBottom: 3 }}>{docType === 'invoice' ? 'Amount Due' : 'Total Estimate'}</div>
             <div style={{ fontFamily: F.mono, fontSize: 10, color: C.elev }}>incl. {markup}% on ${(editMode ? editSubtotal : subtotal).toFixed(2)}</div>
           </div>
           <span style={{ fontFamily: F.display, fontSize: 44, color: C.orange, letterSpacing: 1, lineHeight: 1, animation: `totalPop ${DUR.deliberate} ${SPRING.bounce} 0.48s both` }}>${Math.round(withMarkup(editMode ? editSubtotal : subtotal)).toLocaleString()}</span>
@@ -960,7 +1029,7 @@ export default function Home() {
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
           {!editMode ? (
             <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: sendSuccess ? 'rgba(61,174,107,0.12)' : 'none', border: `1px solid ${sendSuccess ? '#3DAE6B' : C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: sendSuccess ? '#3DAE6B' : C.orange, transition: `all ${DUR.standard} ${SPRING.gentle}`, animation: sendSuccess ? `sendFlash ${DUR.dramatic} ${SPRING.gentle}` : 'none' }}>
-              {sendSuccess ? '✓ ESTIMATE SENT' : 'SEND ESTIMATE →'}
+              {sendSuccess ? `✓ ${docType === 'invoice' ? 'INVOICE' : 'ESTIMATE'} SENT` : `SEND ${docType === 'invoice' ? 'INVOICE' : 'ESTIMATE'} →`}
             </PressButton>
           ) : (
             <div style={{ display: 'flex', gap: 10 }}>
@@ -997,36 +1066,56 @@ export default function Home() {
             </div>
           </header>
           <div style={{ maxWidth: 480, margin: '0 auto', padding: '22px 20px 40px' }}>
-            <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: '0 0 24px' }}>Set these once. <span style={{ color: C.text }}>Your info brands every estimate, your rates price it</span> — so each quote looks like you wrote it.</p>
+            <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: '0 0 24px' }}>Set these once. Every estimate Sturdy builds will use <span style={{ color: C.text }}>your prices, your market, your format</span> — instead of generic averages. This is what makes a quote look like you wrote it.</p>
 
-            {/* Logo — replaces the wordmark at the top of the printed estimate */}
-            <div style={{ marginBottom: 18 }}>
-              <Label>Your logo</Label>
-              {rateCard.logo ? (
-                <div style={{ display: 'flex', alignItems: 'stretch', gap: 8 }}>
-                  <div style={{ flex: 1, background: '#fff', border: `1px solid ${C.border}`, borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <img src={rateCard.logo} alt="Your logo" style={{ maxHeight: 44, maxWidth: '100%', objectFit: 'contain' as const, display: 'block' }} />
-                  </div>
-                  <PressButton onClick={removeLogo} aria-label="Remove logo" style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 10, color: '#D94A4A', fontSize: 15, width: 44, flexShrink: 0 }}>✕</PressButton>
+            {/* Logo upload — prints at the top of every estimate & invoice */}
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.blue, display: 'block', marginBottom: 8 }}>Business logo — appears on your PDF</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <div style={{ width: 72, height: 72, borderRadius: 12, border: `1px solid ${C.border}`, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
+                  {rateCard.logo
+                    ? <img src={rateCard.logo} alt="Logo" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                    : <span style={{ fontFamily: F.mono, fontSize: 8, color: '#999', letterSpacing: 1, textAlign: 'center' as const, padding: 4 }}>NO LOGO</span>}
                 </div>
-              ) : (
-                <PressLabel style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 54, padding: '14px 20px', background: C.surf, border: `1px dashed ${C.border}`, borderRadius: 10, color: C.muted, fontSize: 13, cursor: 'pointer', boxSizing: 'border-box' as const }}>
-                  <span style={{ marginRight: 8 }}>🖼️</span>Upload logo (PNG or JPG)
-                  <input type="file" accept="image/*" onChange={handleLogoSelect} style={{ display: 'none' }} />
-                </PressLabel>
-              )}
-              {!rateCard.logo && (
-                <p style={{ fontSize: 11, color: C.faint, margin: '6px 0 0', lineHeight: 1.5 }}>PNG or JPG · at least 300 px wide · under 10 MB. Transparent backgrounds print cleanest.</p>
-              )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label style={{ display: 'inline-block', padding: '9px 16px', borderRadius: 8, border: `1px solid ${C.orange}`, color: C.orange, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' as const, cursor: 'pointer' }}>
+                    {rateCard.logo ? 'Change logo' : 'Upload logo'}
+                    <input type="file" accept="image/*" onChange={handleLogoSelect} style={{ display: 'none' }} />
+                  </label>
+                  {rateCard.logo && (
+                    <PressButton onClick={() => { Hx.soft(); rcSet('logo', ''); }} style={{ background: 'none', border: 'none', color: C.faint, fontFamily: F.mono, fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' as const, textAlign: 'left' as const, padding: 0 }}>Remove</PressButton>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Signature upload — stamped on the "Authorized by" line of every estimate */}
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' as const, color: C.blue, display: 'block', marginBottom: 8 }}>Signature — signs your estimates</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <div style={{ width: 120, height: 56, borderRadius: 12, border: `1px solid ${C.border}`, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0, padding: 6, boxSizing: 'border-box' as const }}>
+                  {rateCard.signature
+                    ? <img src={rateCard.signature} alt="Signature" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                    : <span style={{ fontFamily: F.mono, fontSize: 8, color: '#999', letterSpacing: 1, textAlign: 'center' as const, padding: 4 }}>NO SIGNATURE</span>}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label style={{ display: 'inline-block', padding: '9px 16px', borderRadius: 8, border: `1px solid ${C.orange}`, color: C.orange, fontFamily: F.mono, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' as const, cursor: 'pointer' }}>
+                    {rateCard.signature ? 'Change signature' : 'Upload signature'}
+                    <input type="file" accept="image/*" onChange={handleSignatureSelect} style={{ display: 'none' }} />
+                  </label>
+                  {rateCard.signature && (
+                    <PressButton onClick={() => { Hx.soft(); rcSet('signature', ''); }} style={{ background: 'none', border: 'none', color: C.faint, fontFamily: F.mono, fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' as const, textAlign: 'left' as const, padding: 0 }}>Remove</PressButton>
+                  )}
+                </div>
+              </div>
+              <p style={{ fontSize: 11, color: C.faint, lineHeight: 1.5, margin: '8px 0 0' }}>Sits above the “Authorized by” line, so every estimate goes out already signed by you.</p>
             </div>
 
             {([
               ['businessName', 'Business name', 'No Worries Home Improvements', 'text'],
-              ['phone', 'Phone', '(703) 555-0142', 'text'],
-              ['email', 'Email', 'you@noworries.com', 'text'],
-              ['town', 'Town', 'Fredericksburg, VA', 'text'],
-              ['zip', 'ZIP code', '22405', 'number'],
-              ['license', 'License # — optional', 'VA Class C #2705-168422', 'text'],
+              ['phone', 'Phone — appears on your estimate', '(703) 555-0142', 'text'],
+              ['email', 'Email — appears on your estimate', 'you@noworries.com', 'text'],
+              ['zip', 'ZIP code', '22309', 'number'],
               ['standardRate', 'Standard labor rate ($/hr)', '65', 'number'],
               ['specialtyRate', 'Specialty rate ($/hr) — optional', '95', 'number'],
               ['serviceCallMin', 'Service call minimum ($)', '125', 'number'],
@@ -1036,8 +1125,7 @@ export default function Home() {
                 <Label>{label}</Label>
                 <input type={type} inputMode={type === 'number' ? 'decimal' : 'text'} value={(rateCard as any)[key]} onChange={e => rcSet(key, e.target.value)} placeholder={ph}
                   style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 14, fontFamily: type === 'number' ? F.mono : F.body, padding: '12px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
-                  onFocus={e => e.target.style.borderColor = C.blue}
-                  onBlur={e => { e.target.style.borderColor = C.border; if (key === 'phone') rcSet('phone', formatPhone(e.target.value)); }} />
+                  onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
               </div>
             ))}
 
