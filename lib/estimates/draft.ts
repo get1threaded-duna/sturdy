@@ -41,7 +41,10 @@ export type DraftEstimate = {
   subtotal_cents: number;
 };
 
-const DRAFT_SCHEMA = {
+// Types, enums, required, additionalProperties only — structured outputs reject
+// size/range keywords (maxItems, minLength, maxLength, minimum, ...) with a 400.
+// parseDraft enforces the real bounds at runtime.
+export const DRAFT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   required: ['project_summary', 'line_items', 'notes'],

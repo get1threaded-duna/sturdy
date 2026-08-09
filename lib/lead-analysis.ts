@@ -16,7 +16,17 @@ export type LeadAnalysis = {
   confidence: number;
 };
 
-const ANALYSIS_SCHEMA = {
+// Structured outputs support a deliberately narrow slice of JSON Schema. Size and
+// range keywords — minLength, maxLength, maxItems, minimum, maximum, multipleOf —
+// are REJECTED with a 400 when the schema is passed raw to output_config.format
+// (the SDK only strips them when you build the schema through its helpers).
+// Keep this schema to types, enums, required, and additionalProperties.
+//
+// Nothing is lost: parseLeadAnalysis below enforces every one of those bounds at
+// runtime — it caps each list at 8, trims strings, and clamps confidence to 0–1.
+// Runtime validation was always the real guarantee; the schema keywords were
+// belt-and-braces that the API doesn't accept.
+export const ANALYSIS_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   required: [
@@ -24,13 +34,13 @@ const ANALYSIS_SCHEMA = {
     'safety_concerns', 'recommended_next_step', 'confidence',
   ],
   properties: {
-    summary: { type: 'string', minLength: 1, maxLength: 800 },
-    observed_conditions: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 300 } },
-    likely_scope: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 300 } },
-    unknowns: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 300 } },
-    safety_concerns: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 300 } },
+    summary: { type: 'string' },
+    observed_conditions: { type: 'array', items: { type: 'string' } },
+    likely_scope: { type: 'array', items: { type: 'string' } },
+    unknowns: { type: 'array', items: { type: 'string' } },
+    safety_concerns: { type: 'array', items: { type: 'string' } },
     recommended_next_step: { type: 'string', enum: ['remote_estimate', 'site_visit'] },
-    confidence: { type: 'number', minimum: 0, maximum: 1 },
+    confidence: { type: 'number' },
   },
 } as const;
 
