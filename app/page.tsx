@@ -293,6 +293,10 @@ export default function Home() {
   const [edit, setEdit] = useState<EditDraft | null>(null);
   const [discardArm, setDiscardArm] = useState(false);   // two-tap discard safety
   const [hasDraft, setHasDraft] = useState(false);        // shows resume chip
+  // Set once the estimate has been sent. "Resume" is for work you were interrupted
+  // in the middle of — a finished, sent quote coming back as an unfinished draft
+  // reads like you never sent it. Cleared the moment this becomes live work again.
+  const [sent, setSent] = useState(false);
 
   // Enter edit mode — snapshot the estimate into editable strings
   const startEdit = () => {
@@ -310,6 +314,8 @@ export default function Home() {
     setEstimate(next);
     setEditMode(false);
     setEdit(null);
+    setSent(false); // edited after sending — it's live work again, so it can resume
+
     Hx.success(); // "Done well"
   };
 
@@ -338,11 +344,11 @@ export default function Home() {
   // ── Draft persistence ─────────────────────────────────────────────────────────
   // Auto-save whenever the committed estimate, markup, or customer changes
   useEffect(() => {
-    if (!estimate) return;
+    if (!estimate || sent) return; // a sent quote is finished work, not a draft
     try {
       localStorage.setItem(STORAGE_KEYS.draft, serializeDraft({ estimate, markup, customerName }));
     } catch {}
-  }, [estimate, markup, customerName]);
+  }, [estimate, markup, customerName, sent]);
 
   const resumeDraft = () => {
     try {
@@ -351,6 +357,7 @@ export default function Home() {
         setEstimate(d.estimate);
         setMarkup(d.markup);
         setCustomerName(d.customerName);
+        setSent(false);
         Hx.progress(); // "Moving forward"
       }
     } catch {}
@@ -515,7 +522,7 @@ export default function Home() {
   const clearAudio = () => { setAudioBlob(null); setTranscript(''); setTranscribeError(null); setRecDur(0); };
 
   const handleGenerate = async () => {
-    Hx.soft(); setIsGenerating(true); setGenerateError(null); setEstimate(null);
+    Hx.soft(); setIsGenerating(true); setGenerateError(null); setEstimate(null); setSent(false);
     try {
       const rcPayload = buildRateCardPayload(rateCard);
       const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes, rateCard: rcPayload }) });
@@ -543,7 +550,7 @@ export default function Home() {
     photos.forEach(p => URL.revokeObjectURL(p.preview));
     setPhotos([]); setAudioBlob(null); setTranscript(''); setTextNotes('');
     setEstimate(null); setGenerateError(null); setRecDur(0); setMarkup(30); setCustomerName(''); setSavedEstimateId(null);
-    setEditMode(false); setEdit(null); setDiscardArm(false);
+    setEditMode(false); setEdit(null); setDiscardArm(false); setSent(false);
   };
 
   const withMarkup = (cost: number) => applyMarkup(cost, markup);
@@ -651,6 +658,11 @@ export default function Home() {
     Hx.confirm();
     setSendSuccess(true);
     setTimeout(() => setSendSuccess(false), 2200);
+    // Retire the resume pointer. The estimate stays in state so it can be re-sent
+    // or turned into an invoice — only the "unfinished work" marker is cleared.
+    setSent(true);
+    setHasDraft(false);
+    try { localStorage.removeItem(STORAGE_KEYS.draft); } catch {}
     // track quote count for returning-user animation
     const next = quoteCount + 1;
     setQuoteCount(next);

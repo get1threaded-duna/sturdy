@@ -47,10 +47,13 @@ inbox) · `/p/<builder-slug>` (client intake) · `/billing`.
 Project ref `iufrjvftpgbpmqihfbsx`. Migrations live in `supabase/migrations/` and
 are **not** auto-applied.
 
-- Applied so far: `0001_identity` → `0005_portal` (all live).
-- **`0006_builder_rates` is written but NOT yet applied** — Stage 3 needs it
-  (Builder rate card on `builders`, `lead_id` on `estimates`). Until it runs,
-  drafting an estimate fails and the draft panel stays empty.
+- Applied so far: `0001_identity` → `0006_builder_rates` (all live).
+- `0006_builder_rates` added the Builder rate card to `builders`
+  (`standard_rate_cents`, `specialty_rate_cents`, `service_call_min_cents`,
+  `default_markup_pct`, `round_to_cents`, `zip`, `output_format`) and `lead_id`
+  on `estimates`. **All rate columns are integer cents** — $145 is `14500`, not
+  `1450`. Verify with `select standard_rate_cents, specialty_rate_cents,
+  service_call_min_cents from builders;` before trusting a draft's numbers.
 - Storage: private bucket **`lead-photos`** (no storage policies — service role only).
 - To apply a new migration: Supabase dashboard → **SQL Editor** → New query →
   paste the file → **Run**. Run migrations in filename order, once each.
@@ -77,17 +80,44 @@ Phase 1 = Stages 1–5 (the money loop).
 |---|---|
 | 1 · Photo intake | **Done.** `/p/[builderSlug]` + `POST /api/intake`; verified live (lead + client + 3 photos persisted). Builder inbox at `/leads`. |
 | 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
-| 3 · Draft estimate | **Built, needs migration `0006`.** `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
+| 3 · Draft estimate | **Built; migration `0006` applied. Not yet exercised end-to-end** — the only test lead read at 45% confidence, so it routed to `needs_visit` and is correctly refused. Needs a clearer photo set to prove the happy path. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
 | 4 · Quote page | Not started. Public `/p/[slug]/j/[quoteSlug]` via unguessable `public_slug`; needs a SECURITY DEFINER RPC (deliberately not in `0005`). |
 | 5 · Acceptance + deposit | Not started. E-signature, `acceptance_meta`, photo consent, Stripe deposit ≤30%. |
 
 Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Builders.
 
+## 6a. Branches not yet on `main`
+
+Both are stacked, in this order, on `claude/stage-3-draft-estimate`:
+
+| Commit | What |
+|---|---|
+| `Use claude-sonnet-5 for lead photo analysis` | `claude-sonnet-4-6` is a real model but not supported for structured outputs. |
+| `Add Stage 3: draft estimate from lead analysis` | `lib/estimates/draft.ts`, the route, the lead-detail draft panel, migration `0006`. |
+| `Fix structured-output schemas rejected by the API` | See §7. |
+| `Add navigation to the lead inbox` | `app/page.tsx` had zero links — `/leads` was URL-only. |
+| _(this session)_ | Clears the resume pointer once an estimate is sent. |
+
+Merging the tip branch brings all of them.
+
 ## 7. Known issues / decisions in flight
 
+- **Structured outputs accept a narrow slice of JSON Schema.** Size and range
+  keywords — `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`,
+  `multipleOf`, `minItems`, `maxItems`, `uniqueItems` — are **rejected with a
+  400** when a schema is passed raw to `output_config.format`. The SDK only
+  strips them when you build the schema through its helpers, and these schemas
+  are hand-written. Bounds are enforced at runtime instead (`parseLeadAnalysis`,
+  `parseDraft`). `__tests__/lib/output-schemas.test.ts` guards both schemas —
+  a bad one would otherwise pass tests and build, then fail in production on the
+  first click.
 - **`e2e` CI job has never successfully run** (GitHub Actions capacity failures,
   3 attempts). Re-run it manually and confirm the Playwright suite is actually
   healthy — it's currently guarding nothing.
+- **Draft resume is now send-aware.** `sturdy_draft` is cleared when a PDF is
+  generated, so a finished quote no longer comes back as "Resume last estimate".
+  The estimate stays in React state (re-send / convert to invoice still work);
+  only the resume pointer is retired. Editing after a send makes it live again.
 - **Storage-key rename** `forge_*` → `sturdy_*` shipped. Devices with existing
   data will read empty (rate card, drafts, quote count). A one-time migration
   reading old keys → writing new ones is ~10 lines if wanted.
