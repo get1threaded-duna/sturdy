@@ -48,6 +48,9 @@ Project ref `iufrjvftpgbpmqihfbsx`. Migrations live in `supabase/migrations/` an
 are **not** auto-applied.
 
 - Applied so far: `0001_identity` → `0005_portal` (all live).
+- **`0006_builder_rates` is written but NOT yet applied** — Stage 3 needs it
+  (Builder rate card on `builders`, `lead_id` on `estimates`). Until it runs,
+  drafting an estimate fails and the draft panel stays empty.
 - Storage: private bucket **`lead-photos`** (no storage policies — service role only).
 - To apply a new migration: Supabase dashboard → **SQL Editor** → New query →
   paste the file → **Run**. Run migrations in filename order, once each.
@@ -74,7 +77,7 @@ Phase 1 = Stages 1–5 (the money loop).
 |---|---|
 | 1 · Photo intake | **Done.** `/p/[builderSlug]` + `POST /api/intake`; verified live (lead + client + 3 photos persisted). Builder inbox at `/leads`. |
 | 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
-| 3 · Draft estimate | Not started. Analysis → line items via the Builder's rate card; reuse the existing estimate engine. **Builder-approval gate — nothing auto-sends.** |
+| 3 · Draft estimate | **Built, needs migration `0006`.** `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
 | 4 · Quote page | Not started. Public `/p/[slug]/j/[quoteSlug]` via unguessable `public_slug`; needs a SECURITY DEFINER RPC (deliberately not in `0005`). |
 | 5 · Acceptance + deposit | Not started. E-signature, `acceptance_meta`, photo consent, Stripe deposit ≤30%. |
 

@@ -1,0 +1,292 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { createAdminClient } from '@/lib/supabase/admin';
+
+// Stage 3 — draft estimate. Maps a lead's Stage 2 analysis into line items,
+// grounded in the Builder's own rate card first and regional defaults second.
+//
+// Two rules from the spec are enforced here in code, not just in the prompt:
+//
+//  1. NOTHING AUTO-SENDS. The estimate is written with status 'draft'. Sending
+//     is a separate, explicit Builder action (Stage 4). This is the liability
+//     shield — there is no code path here that puts a number in front of a
+//     client.
+//  2. A lead the analysis routed to `needs_visit` is NOT drafted. Below the
+//     confidence threshold the AI does not get to guess a price; the Builder
+//     goes and looks. Refusing is the correct outcome, not a failure.
+//
+// Security: like lib/lead-analysis.ts this runs under the service role (it needs
+// to read across tables and write estimates), so it re-checks builder_id on every
+// query rather than relying on RLS.
+
+export const ESTIMATE_MODEL = process.env.ANTHROPIC_ESTIMATE_MODEL || 'claude-sonnet-5';
+
+// Used only when the Builder hasn't set a rate card yet (spec's fallback path).
+const FALLBACK_STANDARD_RATE_CENTS = 6500;
+const FALLBACK_MARKUP_PCT = 30;
+
+export type DraftLineItem = {
+  category: 'labor' | 'materials';
+  description: string;
+  quantity: number;
+  unit: string;
+  unit_cost_cents: number;
+};
+
+export type DraftEstimate = {
+  estimateId: string;
+  project_summary: string;
+  notes: string;
+  markup_pct: number;
+  line_items: DraftLineItem[];
+  subtotal_cents: number;
+};
+
+const DRAFT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['project_summary', 'line_items', 'notes'],
+  properties: {
+    project_summary: { type: 'string' },
+    notes: { type: 'string' },
+    line_items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['category', 'description', 'quantity', 'unit', 'unit_cost'],
+        properties: {
+          category: { type: 'string', enum: ['labor', 'materials'] },
+          description: { type: 'string' },
+          quantity: { type: 'number' },
+          unit: { type: 'string' },
+          // Dollars — models handle dollar amounts far more reliably than cents.
+          // Converted to integer cents below, at the persistence boundary.
+          unit_cost: { type: 'number' },
+        },
+      },
+    },
+  },
+} as const;
+
+type BuilderRates = {
+  standard_rate_cents: number | null;
+  specialty_rate_cents: number | null;
+  service_call_min_cents: number | null;
+  default_markup_pct: number | null;
+  round_to_cents: number | null;
+  zip: string | null;
+  output_format: string | null;
+};
+
+const dollars = (cents: number) => (cents / 100).toFixed(2);
+
+/** Parse and clamp the model's output. Never trust it straight into the DB. */
+export function parseDraft(value: unknown): {
+  project_summary: string;
+  notes: string;
+  line_items: DraftLineItem[];
+} {
+  if (!value || typeof value !== 'object') throw new Error('Claude returned an invalid draft.');
+  const raw = value as Record<string, unknown>;
+
+  const items = Array.isArray(raw.line_items) ? raw.line_items : [];
+  const line_items: DraftLineItem[] = [];
+  for (const entry of items) {
+    if (!entry || typeof entry !== 'object') continue;
+    const it = entry as Record<string, unknown>;
+    const description = typeof it.description === 'string' ? it.description.trim() : '';
+    if (!description) continue;
+    const quantity = typeof it.quantity === 'number' && Number.isFinite(it.quantity)
+      ? Math.max(0, it.quantity)
+      : 0;
+    const unitCost = typeof it.unit_cost === 'number' && Number.isFinite(it.unit_cost)
+      ? Math.max(0, it.unit_cost)
+      : 0;
+    line_items.push({
+      category: it.category === 'materials' ? 'materials' : 'labor',
+      description: description.slice(0, 500),
+      quantity,
+      unit: (typeof it.unit === 'string' && it.unit.trim()) || 'job',
+      unit_cost_cents: Math.round(unitCost * 100),
+    });
+  }
+  if (line_items.length === 0) throw new Error('Claude returned no usable line items.');
+
+  return {
+    project_summary: typeof raw.project_summary === 'string' ? raw.project_summary.trim() : '',
+    notes: typeof raw.notes === 'string' ? raw.notes.trim() : '',
+    line_items: line_items.slice(0, 20),
+  };
+}
+
+/**
+ * Draft an estimate for one lead. Ownership is verified before anything is read
+ * or written. Returns the persisted draft; never sends anything to a client.
+ */
+export async function draftEstimateForLead(
+  leadId: string,
+  builderId: string
+): Promise<DraftEstimate> {
+  if (!process.env.ANTHROPIC_API_KEY) throw new Error('Estimate drafting is not configured.');
+  const supabase = createAdminClient();
+
+  const { data: lead } = await supabase
+    .from('leads')
+    .select('id, builder_id, category, note, status')
+    .eq('id', leadId)
+    .eq('builder_id', builderId)
+    .maybeSingle();
+  if (!lead) throw new Error('Lead not found.');
+
+  // Spec Stage 2/3: a low-confidence read routes to a site visit rather than a
+  // guessed price. Drafting anyway would be exactly the bluff the gate prevents.
+  if (lead.status === 'needs_visit') {
+    throw new Error('This job needs a site visit before it can be priced.');
+  }
+
+  const { data: analysis } = await supabase
+    .from('ai_analyses')
+    .select('summary, structured_json, confidence')
+    .eq('lead_id', leadId)
+    .eq('builder_id', builderId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!analysis) throw new Error('Analyze the photos before drafting an estimate.');
+
+  const { data: builder } = await supabase
+    .from('builders')
+    .select(
+      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, default_markup_pct, round_to_cents, zip, output_format'
+    )
+    .eq('id', builderId)
+    .maybeSingle();
+  const rates = (builder ?? {}) as Partial<BuilderRates>;
+
+  const markupPct = rates.default_markup_pct ?? FALLBACK_MARKUP_PCT;
+  const standardRate = rates.standard_rate_cents ?? FALLBACK_STANDARD_RATE_CENTS;
+
+  // Rate-card block. When the Builder has set rates, the model quotes with THEIR
+  // numbers; otherwise it prices to the region and we say so plainly.
+  const rateLines = [
+    `- Standard labor rate: $${dollars(standardRate)}/hr${rates.standard_rate_cents ? '' : ' (regional default — this Builder has not set rates)'}`,
+    rates.specialty_rate_cents
+      ? `- Specialty/licensed labor rate: $${dollars(rates.specialty_rate_cents)}/hr (electrical, HVAC diagnosis, finish carpentry, anything needing a licensed hand)`
+      : '',
+    rates.service_call_min_cents
+      ? `- Service call minimum: $${dollars(rates.service_call_min_cents)} — no estimate should total less than this`
+      : '',
+    rates.round_to_cents
+      ? `- Round each line total to the nearest $${dollars(rates.round_to_cents)}.`
+      : '',
+    rates.zip ? `- Market: ZIP ${rates.zip}. Price for THIS regional market, not national averages.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const structured = analysis.structured_json as Record<string, unknown> | null;
+  const list = (key: string) =>
+    Array.isArray(structured?.[key]) ? (structured[key] as string[]).join('; ') : 'none noted';
+
+  const formatRule =
+    rates.output_format === 'itemized'
+      ? 'OUTPUT FORMAT — ITEMIZED: break out individual materials and labor as separate lines. 5–10 items.'
+      : 'OUTPUT FORMAT — SCOPE-GROUPED: bundle related work into 3–6 named scopes the way a contractor writes a quote (e.g. "Drain line clearing & cleanup"), each with one bundled price covering its labor and materials. Put what is included in the description.';
+
+  const prompt = `You are drafting an estimate for a contractor, from photos their customer submitted and the field read below. This is a DRAFT the contractor will review and edit — never sent to anyone automatically.
+
+JOB
+Category: ${lead.category || 'Not provided'}
+Homeowner note: ${lead.note || 'Not provided'}
+
+FIELD READ (from the job photos)
+Summary: ${analysis.summary || 'none'}
+Visible conditions: ${list('observed_conditions')}
+Likely scope: ${list('likely_scope')}
+Unknowns to confirm on site: ${list('unknowns')}
+Safety concerns: ${list('safety_concerns')}
+Read confidence: ${analysis.confidence ?? 'unknown'}
+
+THIS CONTRACTOR'S RATES — quote using THESE, not generic averages:
+${rateLines}
+
+${formatRule}
+
+PRICING RULES
+- Quote materials at actual cost. Do NOT pre-apply markup or margin — the contractor applies ${markupPct}% themselves afterward. Adding it here would double-count.
+- Price only work the field read supports. Do not invent scope you cannot see.
+- If the unknowns above could materially change the price, add a contingency line and say what it covers.
+
+SUMMARY RULE: project_summary describes ONLY the work — scope, location, materials. It is a line on a formal estimate, not a note to the customer. No pleasantries, no remarks about the client, no sales language.
+
+Put assumptions, exclusions, and anything needing on-site confirmation in notes.`;
+
+  const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const response = await anthropic.messages.create({
+    model: ESTIMATE_MODEL,
+    max_tokens: 2000,
+    messages: [{ role: 'user', content: prompt }],
+    output_config: { format: { type: 'json_schema', schema: DRAFT_SCHEMA } },
+  });
+
+  const text = response.content
+    .filter((block): block is Anthropic.Messages.TextBlock => block.type === 'text')
+    .map(block => block.text)
+    .join('');
+  const draft = parseDraft(JSON.parse(text));
+
+  // Persist: estimate header first, then line items. On line-item failure roll the
+  // header back by hand rather than leaving an empty estimate (no wrapping txn
+  // over PostgREST — a single-RPC insert is the Phase 2 hardening).
+  const { data: estimate, error: estErr } = await supabase
+    .from('estimates')
+    .insert({
+      builder_id: builderId,
+      lead_id: leadId,
+      project_summary: draft.project_summary,
+      notes: draft.notes,
+      markup_pct: markupPct,
+      status: 'draft', // approval gate — never 'final' from here
+    })
+    .select('id')
+    .single();
+  if (estErr || !estimate) throw new Error('Could not save the draft estimate.');
+  const estimateId = estimate.id as string;
+
+  const { error: itemsErr } = await supabase.from('line_items').insert(
+    draft.line_items.map((item, position) => ({
+      estimate_id: estimateId,
+      builder_id: builderId,
+      category: item.category,
+      description: item.description,
+      quantity: item.quantity,
+      unit: item.unit,
+      unit_cost_cents: item.unit_cost_cents,
+      position,
+    }))
+  );
+  if (itemsErr) {
+    await supabase.from('estimates').delete().eq('id', estimateId).eq('builder_id', builderId);
+    throw new Error('Could not save the draft estimate.');
+  }
+
+  await supabase
+    .from('leads')
+    .update({ status: 'estimated' })
+    .eq('id', leadId)
+    .eq('builder_id', builderId);
+
+  const subtotal_cents = draft.line_items.reduce(
+    (sum, item) => sum + Math.round(item.quantity * item.unit_cost_cents),
+    0
+  );
+
+  return {
+    estimateId,
+    project_summary: draft.project_summary,
+    notes: draft.notes,
+    markup_pct: Number(markupPct),
+    line_items: draft.line_items,
+    subtotal_cents,
+  };
+}

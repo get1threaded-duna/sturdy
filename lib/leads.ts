@@ -45,6 +45,26 @@ export type LeadDetail = {
     } | null;
     created_at: string;
   } | null;
+  estimate: LeadEstimate | null;
+};
+
+/** The Stage 3 draft attached to this lead, newest first. */
+export type LeadEstimate = {
+  id: string;
+  project_summary: string | null;
+  notes: string | null;
+  markup_pct: number;
+  status: string;
+  created_at: string;
+  line_items: {
+    id: string;
+    category: string;
+    description: string;
+    quantity: number;
+    unit: string;
+    unit_cost_cents: number;
+  }[];
+  subtotal_cents: number;
 };
 
 /** Newest-first leads for the signed-in Builder. RLS scopes the rows. */
@@ -101,6 +121,42 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
     client: l.clients,
     photos,
     analysis: (analysis as LeadDetail['analysis']) ?? null,
+    estimate: await getLeadEstimate(id),
+  };
+}
+
+/**
+ * The most recent draft estimate for a lead, with its line items. RLS scopes
+ * both queries. Returns null before Stage 3 has run — or when the `lead_id`
+ * column from migration 0006 hasn't been applied yet, so the page still renders.
+ */
+async function getLeadEstimate(leadId: string): Promise<LeadEstimate | null> {
+  const supabase = await createClient();
+
+  const { data: estimate, error } = await supabase
+    .from('estimates')
+    .select('id, project_summary, notes, markup_pct, status, created_at')
+    .eq('lead_id', leadId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !estimate) return null;
+
+  const { data: items } = await supabase
+    .from('line_items')
+    .select('id, category, description, quantity, unit, unit_cost_cents')
+    .eq('estimate_id', estimate.id)
+    .order('position', { ascending: true });
+
+  const line_items = (items as LeadEstimate['line_items'] | null) ?? [];
+
+  return {
+    ...(estimate as Omit<LeadEstimate, 'line_items' | 'subtotal_cents'>),
+    line_items,
+    subtotal_cents: line_items.reduce(
+      (sum, item) => sum + Math.round(item.quantity * item.unit_cost_cents),
+      0
+    ),
   };
 }
 
