@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const BUCKET = 'lead-photos';
-export const ANALYSIS_MODEL = process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-4-6';
+export const ANALYSIS_MODEL = process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-5';
 export const VISIT_CONFIDENCE_THRESHOLD = 0.65;
 const MAX_IMAGE_BYTES = 18_000_000;
 
