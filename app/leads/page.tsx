@@ -39,7 +39,12 @@ export default async function LeadsPage() {
     <main style={{ background: C.bg, color: C.text, minHeight: '100vh', fontFamily: "'Barlow', system-ui, sans-serif" }}>
       <header style={{ borderBottom: `1px solid ${C.border}`, padding: '14px 20px' }}>
         <div style={{ maxWidth: 640, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: 20, fontWeight: 700, letterSpacing: 1 }}>LEADS</span>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 14 }}>
+            <span style={{ fontSize: 20, fontWeight: 700, letterSpacing: 1 }}>LEADS</span>
+            <Link href="/" style={{ fontSize: 10, letterSpacing: 2, color: C.blue, textDecoration: 'none' }}>
+              ← NEW ESTIMATE
+            </Link>
+          </div>
           <span style={{ fontSize: 11, letterSpacing: 2, color: fresh ? C.orange : C.faint, textTransform: 'uppercase' }}>
             {fresh > 0 ? `${fresh} need review` : 'all reviewed'}
           </span>

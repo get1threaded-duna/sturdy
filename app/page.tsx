@@ -1220,7 +1220,16 @@ export default function Home() {
 
       <header style={{ position: 'sticky', top: 0, zIndex: 10, background: 'rgba(8,10,13,0.92)', backdropFilter: 'blur(14px)', borderBottom: `1px solid ${C.border}`, padding: '14px 20px', animation: 'fadeUp 0.3s ease' }}>
         <div style={{ maxWidth: 480, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontFamily: F.display, fontSize: 26, letterSpacing: 2, color: C.text }}>STURDY</span>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 14 }}>
+            <span style={{ fontFamily: F.display, fontSize: 26, letterSpacing: 2, color: C.text }}>STURDY</span>
+            {/* The Client Portal inbox had no entry point — reachable only by URL. */}
+            <a
+              href="/leads"
+              style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 2, color: C.blue, textDecoration: 'none' }}
+            >
+              LEADS →
+            </a>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
             <PressButton onClick={() => { haptic(); setShowSettings(true); }} style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px' }}>
               <span style={{ fontFamily: F.mono, fontSize: 10, color: rateCard.standardRate ? C.orange : C.blue, letterSpacing: 2 }}>{rateCard.standardRate ? 'MY RATES' : 'SET MY RATES'}</span>
