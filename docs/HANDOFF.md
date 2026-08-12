@@ -86,19 +86,19 @@ Phase 1 = Stages 1–5 (the money loop).
 
 Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Builders.
 
-## 6a. Branches not yet on `main`
+## 6a. Not yet on `main`
 
-Both are stacked, in this order, on `claude/stage-3-draft-estimate`:
+`claude/stage-3-draft-estimate` → **PR #23**, open. Four commits:
 
 | Commit | What |
 |---|---|
-| `Use claude-sonnet-5 for lead photo analysis` | `claude-sonnet-4-6` is a real model but not supported for structured outputs. |
 | `Add Stage 3: draft estimate from lead analysis` | `lib/estimates/draft.ts`, the route, the lead-detail draft panel, migration `0006`. |
 | `Fix structured-output schemas rejected by the API` | See §7. |
 | `Add navigation to the lead inbox` | `app/page.tsx` had zero links — `/leads` was URL-only. |
-| _(this session)_ | Clears the resume pointer once an estimate is sent. |
+| `Clear the resume pointer once an estimate is sent` | A sent quote no longer comes back as "Resume last estimate". |
 
-Merging the tip branch brings all of them.
+The `claude-sonnet-5` vision-model fix merged separately as **PR #22** and is
+already on `main`.
 
 ## 7. Known issues / decisions in flight
 
