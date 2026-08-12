@@ -111,9 +111,9 @@ already on `main`.
   `parseDraft`). `__tests__/lib/output-schemas.test.ts` guards both schemas —
   a bad one would otherwise pass tests and build, then fail in production on the
   first click.
-- **`e2e` CI job has never successfully run** (GitHub Actions capacity failures,
-  3 attempts). Re-run it manually and confirm the Playwright suite is actually
-  healthy — it's currently guarding nothing.
+- **`e2e` CI job now passes** (first green run on PR #23, after three earlier
+  attempts died on GitHub Actions capacity failures). The Playwright suite is
+  guarding something again — treat a red `e2e` as a real signal from here on.
 - **Draft resume is now send-aware.** `sturdy_draft` is cleared when a PDF is
   generated, so a finished quote no longer comes back as "Resume last estimate".
   The estimate stays in React state (re-send / convert to invoice still work);
