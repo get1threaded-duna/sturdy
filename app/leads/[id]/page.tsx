@@ -1,11 +1,12 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { getCurrentBuilder } from '@/lib/subscription';
+import { getBuilderContext } from '@/lib/subscription';
 import { getLead } from '@/lib/leads';
-import type { CurrentBuilder } from '@/lib/subscription';
+import type { BuilderContext } from '@/lib/subscription';
 import type { LeadDetail } from '@/lib/leads';
 import { MissingEnvError } from '@/lib/supabase/env';
 import ConfigError from '../ConfigError';
+import AccountNotLinked from '../AccountNotLinked';
 import { AnalyzeLeadButton } from './AnalyzeLeadButton';
 import { DraftEstimateButton } from './DraftEstimateButton';
 
@@ -29,11 +30,11 @@ export default async function LeadDetailPage({
 }) {
   const { id } = await params;
 
-  let builder: CurrentBuilder | null;
+  let context: BuilderContext;
   let lead: LeadDetail | null;
   try {
-    builder = await getCurrentBuilder();
-    lead = builder ? await getLead(id) : null;
+    context = await getBuilderContext();
+    lead = context.state === 'ready' ? await getLead(id) : null;
   } catch (error) {
     // Config problems get a page that names the variable; everything else is a
     // real bug and must keep failing loudly. redirect()/notFound() throw too,
@@ -41,7 +42,8 @@ export default async function LeadDetailPage({
     if (error instanceof MissingEnvError) return <ConfigError variable={error.variable} />;
     throw error;
   }
-  if (!builder) redirect('/login');
+  if (context.state === 'signed_out') redirect('/login');
+  if (context.state === 'no_builder') return <AccountNotLinked email={context.email} />;
   if (!lead) notFound(); // missing, or RLS says it isn't this Builder's
 
   return (
