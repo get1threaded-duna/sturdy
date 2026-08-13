@@ -100,12 +100,34 @@ Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Build
    confidence gate — good light, the whole work area, something for scale — then
    draft from `/leads/[id]`. Until that happens Stage 3 is unproven, and Stage 4
    builds directly on its output.
-2. **`service_call_min_cents` is `1450`** ($14.50, near-certainly meant $145).
-   Stage 3's "no estimate should total less than this" floor reads it, so the
-   floor is effectively absent in production until it's `14500`.
-3. **Stage 4**, the public quote page — see §6.
+2. **Stage 4**, the public quote page — see §6.
 
-Everything through Stage 3 is on `main`; there are no unmerged branches.
+Everything through Stage 3 is on `main`. The rate card is correct as of
+2026-08-13 ($85 standard / $95 specialty / $145 service-call minimum / 30%
+markup / $25 rounding).
+
+## 6b. Hosts and domains
+
+**Canonical host: `https://getsturdy.app`.** Decided 2026-08-13. Quote links go
+out by text and email, so the shortest, most trustworthy host wins; `app.` reads
+as internal tooling to a homeowner.
+
+- `getsturdy.app` → the Next.js app on Vercel. Nameservers are Cloudflare's, so
+  the apex A record lives in Cloudflare, **DNS only** (grey cloud).
+- `app.getsturdy.app` → 308 redirect to the apex, set in Vercel. Kept only so
+  older links survive.
+- A Cloudflare Worker (`sturdy1`) previously held the apex and shadowed Vercel —
+  Cloudflare answers before Vercel ever sees the request. If the apex starts
+  serving something that isn't the app, check the Worker's routes first.
+- `NEXT_PUBLIC_APP_URL` must match the canonical host; email links are built
+  from it.
+
+**One host matters for auth.** Supabase session cookies are scoped to the host
+that set them. Signing in on one host and browsing another means every
+server-rendered page (`/leads`, `/leads/[id]`, `/billing`) sees no session and
+bounces to `/login`, while `/` still renders because it is a Client Component.
+Supabase → Authentication → URL Configuration must list the canonical host as
+Site URL and `<host>/auth/callback` as a redirect URL.
 
 ## 7. Known issues / decisions in flight
 
