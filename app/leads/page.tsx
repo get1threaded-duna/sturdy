@@ -2,6 +2,10 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getCurrentBuilder } from '@/lib/subscription';
 import { listLeads } from '@/lib/leads';
+import { MissingEnvError } from '@/lib/supabase/env';
+import ConfigError from './ConfigError';
+import type { LeadRow } from '@/lib/leads';
+import type { CurrentBuilder } from '@/lib/subscription';
 
 // Builder-side lead inbox (Stage 1, Builder half): "New lead card in Sturdy with
 // photos, category, note, timestamp." Builder-facing, so trade shorthand is fine
@@ -29,17 +33,31 @@ function ago(iso: string): string {
 }
 
 export default async function LeadsPage() {
-  const builder = await getCurrentBuilder();
+  let builder: CurrentBuilder | null;
+  let leads: LeadRow[];
+  try {
+    builder = await getCurrentBuilder();
+    leads = builder ? await listLeads() : [];
+  } catch (error) {
+    // Only config errors get a friendly page — anything else is a real bug and
+    // must keep failing loudly. redirect() also throws, hence it stays below.
+    if (error instanceof MissingEnvError) return <ConfigError variable={error.variable} />;
+    throw error;
+  }
   if (!builder) redirect('/login');
 
-  const leads = await listLeads();
   const fresh = leads.filter(l => l.status === 'new').length;
 
   return (
     <main style={{ background: C.bg, color: C.text, minHeight: '100vh', fontFamily: "'Barlow', system-ui, sans-serif" }}>
       <header style={{ borderBottom: `1px solid ${C.border}`, padding: '14px 20px' }}>
         <div style={{ maxWidth: 640, margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: 20, fontWeight: 700, letterSpacing: 1 }}>LEADS</span>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 14 }}>
+            <span style={{ fontSize: 20, fontWeight: 700, letterSpacing: 1 }}>LEADS</span>
+            <Link href="/" style={{ fontSize: 10, letterSpacing: 2, color: C.blue, textDecoration: 'none' }}>
+              ← NEW ESTIMATE
+            </Link>
+          </div>
           <span style={{ fontSize: 11, letterSpacing: 2, color: fresh ? C.orange : C.faint, textTransform: 'uppercase' }}>
             {fresh > 0 ? `${fresh} need review` : 'all reviewed'}
           </span>

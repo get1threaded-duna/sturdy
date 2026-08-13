@@ -2,7 +2,12 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getCurrentBuilder } from '@/lib/subscription';
 import { getLead } from '@/lib/leads';
+import type { CurrentBuilder } from '@/lib/subscription';
+import type { LeadDetail } from '@/lib/leads';
+import { MissingEnvError } from '@/lib/supabase/env';
+import ConfigError from '../ConfigError';
 import { AnalyzeLeadButton } from './AnalyzeLeadButton';
+import { DraftEstimateButton } from './DraftEstimateButton';
 
 // Lead detail — the full intake in one card: photos, category, note, contact.
 // This is also the surface Stage 2's analysis and Stage 3's draft estimate will
@@ -22,11 +27,21 @@ export default async function LeadDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const builder = await getCurrentBuilder();
-  if (!builder) redirect('/login');
-
   const { id } = await params;
-  const lead = await getLead(id);
+
+  let builder: CurrentBuilder | null;
+  let lead: LeadDetail | null;
+  try {
+    builder = await getCurrentBuilder();
+    lead = builder ? await getLead(id) : null;
+  } catch (error) {
+    // Config problems get a page that names the variable; everything else is a
+    // real bug and must keep failing loudly. redirect()/notFound() throw too,
+    // which is why both stay outside this block.
+    if (error instanceof MissingEnvError) return <ConfigError variable={error.variable} />;
+    throw error;
+  }
+  if (!builder) redirect('/login');
   if (!lead) notFound(); // missing, or RLS says it isn't this Builder's
 
   return (
@@ -150,9 +165,90 @@ export default async function LeadDetailPage({
             )}
           </div>
         </section>
+
+        {/* Draft estimate — Stage 3. Always a draft: nothing here sends. */}
+        <section style={{ marginTop: 20 }}>
+          <h2 style={{ fontSize: 11, letterSpacing: 2, textTransform: 'uppercase', color: C.blue, margin: '0 0 10px' }}>
+            Draft estimate
+          </h2>
+          <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: 14 }}>
+            {lead.estimate ? (
+              <>
+                {lead.estimate.project_summary && (
+                  <p style={{ fontSize: 14, color: C.text, margin: '0 0 12px', lineHeight: 1.6 }}>
+                    {lead.estimate.project_summary}
+                  </p>
+                )}
+                {lead.estimate.line_items.map(item => (
+                  <div
+                    key={item.id}
+                    style={{
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start',
+                      gap: 12, padding: '8px 0', borderBottom: `1px solid ${C.border}`,
+                    }}
+                  >
+                    <div>
+                      <p style={{ fontSize: 13, color: '#C8D0D8', margin: '0 0 2px', lineHeight: 1.5 }}>
+                        {item.description}
+                      </p>
+                      <span style={{ fontSize: 10, color: C.faint, letterSpacing: 1, textTransform: 'uppercase' }}>
+                        {item.quantity} {item.unit} · {item.category}
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 13, color: C.text, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                      {money(item.quantity * item.unit_cost_cents)}
+                    </span>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: 12 }}>
+                  <span style={{ fontSize: 11, letterSpacing: 2, textTransform: 'uppercase', color: C.faint }}>
+                    Total · incl. {Number(lead.estimate.markup_pct)}% margin
+                  </span>
+                  <span style={{ fontSize: 22, color: C.orange, fontVariantNumeric: 'tabular-nums' }}>
+                    {money(lead.estimate.subtotal_cents * (1 + Number(lead.estimate.markup_pct) / 100))}
+                  </span>
+                </div>
+                {lead.estimate.notes && (
+                  <p style={{ fontSize: 12, color: C.faint, margin: '10px 0 0', lineHeight: 1.5 }}>
+                    {lead.estimate.notes}
+                  </p>
+                )}
+                <p style={{ fontSize: 11, color: C.faint, margin: '12px 0 0' }}>
+                  Draft — nothing is sent until you approve it.
+                </p>
+              </>
+            ) : (
+              <p style={{ fontSize: 13, color: C.faint, margin: 0, lineHeight: 1.6 }}>
+                {lead.status === 'needs_visit'
+                  ? 'This job needs a site visit before it can be priced.'
+                  : 'No draft yet. Sturdy prices the job from the read above; you review every line.'}
+              </p>
+            )}
+            <DraftEstimateButton
+              leadId={lead.id}
+              hasEstimate={Boolean(lead.estimate)}
+              disabled={lead.status === 'needs_visit' || !lead.analysis}
+              disabledReason={
+                lead.status === 'needs_visit'
+                  ? 'Go look at it first — Sturdy won’t price what it can’t see.'
+                  : !lead.analysis
+                    ? 'Analyze the photos first.'
+                    : undefined
+              }
+            />
+          </div>
+        </section>
       </div>
     </main>
   );
+}
+
+/** Integer cents → display dollars. */
+function money(cents: number): string {
+  return `$${(Math.round(cents) / 100).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 function AnalysisList({ title, items, warning = false }: { title: string; items: string[]; warning?: boolean }) {
