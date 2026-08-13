@@ -30,6 +30,13 @@ Create `.env.local` in the repo root — git-ignored, never commit it. Shape is 
 Vercel holds its own copy under Project → Settings → Environment Variables.
 Adding one there requires a redeploy to take effect.
 
+**Vercel scopes each variable to Production / Preview / Development
+independently.** A variable added for Production only is `undefined` in every PR
+preview, and Supabase-backed pages (`/leads`, `/leads/[id]`, `/p/[slug]`,
+`/billing`) return a bare "A server error occurred" there while production works
+fine. Tick **Preview** on every Supabase and AI key. The clients now throw a
+message naming the missing variable, so the Vercel function log identifies it.
+
 ## 3. Run it
 
 ```bash

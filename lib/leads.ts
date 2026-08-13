@@ -70,11 +70,14 @@ export type LeadEstimate = {
 /** Newest-first leads for the signed-in Builder. RLS scopes the rows. */
 export async function listLeads(): Promise<LeadRow[]> {
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('leads')
     .select('id, category, note, status, created_at, clients(name, email, phone), lead_photos(id)')
     .order('created_at', { ascending: false })
     .limit(100);
+  // A failed read here renders as "No leads yet" — indistinguishable from a
+  // genuinely empty inbox, and a missed lead is missed work. Say so in the logs.
+  if (error) console.error('listLeads failed:', error.message);
   return (data as LeadRow[] | null) ?? [];
 }
 
