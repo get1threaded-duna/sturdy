@@ -2,6 +2,10 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getCurrentBuilder } from '@/lib/subscription';
 import { getLead } from '@/lib/leads';
+import type { CurrentBuilder } from '@/lib/subscription';
+import type { LeadDetail } from '@/lib/leads';
+import { MissingEnvError } from '@/lib/supabase/env';
+import ConfigError from '../ConfigError';
 import { AnalyzeLeadButton } from './AnalyzeLeadButton';
 import { DraftEstimateButton } from './DraftEstimateButton';
 
@@ -23,11 +27,21 @@ export default async function LeadDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const builder = await getCurrentBuilder();
-  if (!builder) redirect('/login');
-
   const { id } = await params;
-  const lead = await getLead(id);
+
+  let builder: CurrentBuilder | null;
+  let lead: LeadDetail | null;
+  try {
+    builder = await getCurrentBuilder();
+    lead = builder ? await getLead(id) : null;
+  } catch (error) {
+    // Config problems get a page that names the variable; everything else is a
+    // real bug and must keep failing loudly. redirect()/notFound() throw too,
+    // which is why both stay outside this block.
+    if (error instanceof MissingEnvError) return <ConfigError variable={error.variable} />;
+    throw error;
+  }
+  if (!builder) redirect('/login');
   if (!lead) notFound(); // missing, or RLS says it isn't this Builder's
 
   return (

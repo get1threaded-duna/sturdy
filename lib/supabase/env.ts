@@ -8,16 +8,34 @@
  * client, a missing variable in a given environment shows up there first and
  * looks like a bug in the lead inbox.
  *
- * Naming the variable turns that into a one-line diagnosis in the logs.
+ * The typed error lets a page distinguish "this deployment is misconfigured"
+ * from a genuine bug and say so on screen, instead of sending the Builder to
+ * hunt through deployment logs for a hashed error ID.
  */
+export class MissingEnvError extends Error {
+  readonly variable: string;
+
+  constructor(variable: string) {
+    super(
+      `${variable} is not set in this environment. Supabase-backed pages cannot render ` +
+        `without it — set it in Vercel → Settings → Environment Variables (confirm it is ` +
+        `enabled for THIS environment, not just Production) and redeploy, or add it to ` +
+        `.env.local when running locally.`
+    );
+    this.name = 'MissingEnvError';
+    this.variable = variable;
+  }
+}
+
+/** The Supabase variables a server-rendered page needs, in the order they're read. */
+export const SUPABASE_ENV_VARS = [
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+] as const;
+
 export function requireEnv(name: string): string {
   const value = process.env[name];
-  if (!value) {
-    throw new Error(
-      `${name} is not set in this environment. Supabase-backed pages cannot render without it — ` +
-        `add it in Vercel → Settings → Environment Variables (check that it is enabled for this ` +
-        `environment, not just Production) and redeploy, or add it to .env.local when running locally.`
-    );
-  }
+  if (!value) throw new MissingEnvError(name);
   return value;
 }

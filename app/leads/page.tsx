@@ -2,6 +2,10 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getCurrentBuilder } from '@/lib/subscription';
 import { listLeads } from '@/lib/leads';
+import { MissingEnvError } from '@/lib/supabase/env';
+import ConfigError from './ConfigError';
+import type { LeadRow } from '@/lib/leads';
+import type { CurrentBuilder } from '@/lib/subscription';
 
 // Builder-side lead inbox (Stage 1, Builder half): "New lead card in Sturdy with
 // photos, category, note, timestamp." Builder-facing, so trade shorthand is fine
@@ -29,10 +33,19 @@ function ago(iso: string): string {
 }
 
 export default async function LeadsPage() {
-  const builder = await getCurrentBuilder();
+  let builder: CurrentBuilder | null;
+  let leads: LeadRow[];
+  try {
+    builder = await getCurrentBuilder();
+    leads = builder ? await listLeads() : [];
+  } catch (error) {
+    // Only config errors get a friendly page — anything else is a real bug and
+    // must keep failing loudly. redirect() also throws, hence it stays below.
+    if (error instanceof MissingEnvError) return <ConfigError variable={error.variable} />;
+    throw error;
+  }
   if (!builder) redirect('/login');
 
-  const leads = await listLeads();
   const fresh = leads.filter(l => l.status === 'new').length;
 
   return (
