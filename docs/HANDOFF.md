@@ -87,25 +87,25 @@ Phase 1 = Stages 1–5 (the money loop).
 |---|---|
 | 1 · Photo intake | **Done.** `/p/[builderSlug]` + `POST /api/intake`; verified live (lead + client + 3 photos persisted). Builder inbox at `/leads`. |
 | 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
-| 3 · Draft estimate | **Built; migration `0006` applied. Not yet exercised end-to-end** — the only test lead read at 45% confidence, so it routed to `needs_visit` and is correctly refused. Needs a clearer photo set to prove the happy path. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
+| 3 · Draft estimate | **Merged to `main` (PR #23); migration `0006` applied. Never exercised end-to-end** — tests and builds pass, but the AI path has not produced a single real draft. The only test lead read at 45% confidence, so it routed to `needs_visit` and was correctly refused. Submitting a lead with clearer photos through `/p/<slug>` is the outstanding proof. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
 | 4 · Quote page | Not started. Public `/p/[slug]/j/[quoteSlug]` via unguessable `public_slug`; needs a SECURITY DEFINER RPC (deliberately not in `0005`). |
 | 5 · Acceptance + deposit | Not started. E-signature, `acceptance_meta`, photo consent, Stripe deposit ≤30%. |
 
 Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Builders.
 
-## 6a. Not yet on `main`
+## 6a. Open work, in priority order
 
-`claude/stage-3-draft-estimate` → **PR #23**, open. Four commits:
+1. **Exercise Stage 3 for real.** Nothing has ever produced a draft estimate.
+   Submit a lead through `/p/<slug>` with photos good enough to clear the 0.65
+   confidence gate — good light, the whole work area, something for scale — then
+   draft from `/leads/[id]`. Until that happens Stage 3 is unproven, and Stage 4
+   builds directly on its output.
+2. **`service_call_min_cents` is `1450`** ($14.50, near-certainly meant $145).
+   Stage 3's "no estimate should total less than this" floor reads it, so the
+   floor is effectively absent in production until it's `14500`.
+3. **Stage 4**, the public quote page — see §6.
 
-| Commit | What |
-|---|---|
-| `Add Stage 3: draft estimate from lead analysis` | `lib/estimates/draft.ts`, the route, the lead-detail draft panel, migration `0006`. |
-| `Fix structured-output schemas rejected by the API` | See §7. |
-| `Add navigation to the lead inbox` | `app/page.tsx` had zero links — `/leads` was URL-only. |
-| `Clear the resume pointer once an estimate is sent` | A sent quote no longer comes back as "Resume last estimate". |
-
-The `claude-sonnet-5` vision-model fix merged separately as **PR #22** and is
-already on `main`.
+Everything through Stage 3 is on `main`; there are no unmerged branches.
 
 ## 7. Known issues / decisions in flight
 
@@ -121,6 +121,13 @@ already on `main`.
 - **`e2e` CI job now passes** (first green run on PR #23, after three earlier
   attempts died on GitHub Actions capacity failures). The Playwright suite is
   guarding something again — treat a red `e2e` as a real signal from here on.
+- **`npm audit` reports 6 vulnerabilities, deliberately unfixed.** Several are
+  high-severity Next.js advisories affecting `<= 16.3.0-preview.10` (middleware/
+  proxy bypass, SSRF in rewrites, cache confusion, Server Action DoS); 16.2.7 is
+  in range. Plus `dompurify` (moderate) and `js-yaml`/`brace-expansion` (high,
+  dev tree). `npm audit fix --force` would bump Next underneath a codebase whose
+  premise is that this Next differs from training data — do the upgrade
+  deliberately, on its own branch, after reading the migration notes.
 - **Draft resume is now send-aware.** `sturdy_draft` is cleared when a PDF is
   generated, so a finished quote no longer comes back as "Resume last estimate".
   The estimate stays in React state (re-send / convert to invoice still work);
