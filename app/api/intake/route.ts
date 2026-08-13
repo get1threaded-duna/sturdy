@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { analyzeLead } from '@/lib/lead-analysis';
+import { notifyBuilderOfLead } from '@/lib/notify';
 
 export const maxDuration = 60;
 
@@ -169,17 +170,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Your photos didn’t upload. Please try again.' }, { status: 502 });
   }
 
-  // Run Stage 2 after the homeowner has their response. `after` keeps the
-  // serverless invocation alive without making intake wait on Claude.
-  if (process.env.ANTHROPIC_API_KEY) {
-    after(async () => {
+  // Post-response work. `after` keeps the serverless invocation alive without
+  // making the homeowner wait on either step.
+  //
+  // Order matters: the Builder is told FIRST, then Claude reads the photos. The
+  // notification is the time-critical half — a Builder who knows within a minute
+  // can respond while the homeowner is still thinking about the job — and
+  // analysis takes seconds to tens of seconds. Neither can fail the request;
+  // the lead is already saved and the homeowner already has their confirmation.
+  after(async () => {
+    await notifyBuilderOfLead(leadId, builderId); // never throws by contract
+    if (process.env.ANTHROPIC_API_KEY) {
       try {
         await analyzeLead(leadId, builderId);
       } catch (error) {
         console.error('Lead photo analysis failed:', error);
       }
-    });
-  }
+    }
+  });
 
   return NextResponse.json({ ok: true, leadId, photos: rows.length });
 }
