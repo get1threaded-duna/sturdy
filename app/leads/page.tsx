@@ -1,11 +1,12 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { getCurrentBuilder } from '@/lib/subscription';
+import { getBuilderContext } from '@/lib/subscription';
 import { listLeads } from '@/lib/leads';
 import { MissingEnvError } from '@/lib/supabase/env';
 import ConfigError from './ConfigError';
+import AccountNotLinked from './AccountNotLinked';
 import type { LeadRow } from '@/lib/leads';
-import type { CurrentBuilder } from '@/lib/subscription';
+import type { BuilderContext } from '@/lib/subscription';
 
 // Builder-side lead inbox (Stage 1, Builder half): "New lead card in Sturdy with
 // photos, category, note, timestamp." Builder-facing, so trade shorthand is fine
@@ -33,18 +34,21 @@ function ago(iso: string): string {
 }
 
 export default async function LeadsPage() {
-  let builder: CurrentBuilder | null;
+  let context: BuilderContext;
   let leads: LeadRow[];
   try {
-    builder = await getCurrentBuilder();
-    leads = builder ? await listLeads() : [];
+    context = await getBuilderContext();
+    leads = context.state === 'ready' ? await listLeads() : [];
   } catch (error) {
     // Only config errors get a friendly page — anything else is a real bug and
     // must keep failing loudly. redirect() also throws, hence it stays below.
     if (error instanceof MissingEnvError) return <ConfigError variable={error.variable} />;
     throw error;
   }
-  if (!builder) redirect('/login');
+  if (context.state === 'signed_out') redirect('/login');
+  // Signed in but unlinked: /login cannot fix this, so sending them there loops.
+  if (context.state === 'no_builder') return <AccountNotLinked email={context.email} />;
+  const builder = context.builder;
 
   const fresh = leads.filter(l => l.status === 'new').length;
 
