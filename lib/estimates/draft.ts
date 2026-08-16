@@ -246,16 +246,33 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   const response = await anthropic.messages.create({
     model: ESTIMATE_MODEL,
-    max_tokens: 2000,
+    // A scope-grouped estimate with descriptions, notes and assumptions runs
+    // well past 2000 tokens. Hitting the cap truncates the JSON mid-string and
+    // the whole draft is lost to a parse error — the model did the work and we
+    // threw it away. Headroom is far cheaper than a failed draft.
+    max_tokens: 8000,
     messages: [{ role: 'user', content: prompt }],
     output_config: { format: { type: 'json_schema', schema: DRAFT_SCHEMA } },
   });
+
+  // Truncation produces invalid JSON whose parse error ("Unterminated string in
+  // JSON at position …") tells a Builder nothing. Name the real cause.
+  if (response.stop_reason === 'max_tokens') {
+    throw new Error('The estimate came back too long to read. Try again — if it keeps happening, shorten the job note.');
+  }
 
   const text = response.content
     .filter((block): block is Anthropic.Messages.TextBlock => block.type === 'text')
     .map(block => block.text)
     .join('');
-  const draft = parseDraft(JSON.parse(text));
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Sturdy could not read the estimate it generated. Try again.');
+  }
+  const draft = parseDraft(parsed);
 
   // Persist: estimate header first, then line items. On line-item failure roll the
   // header back by hand rather than leaving an empty estimate (no wrapping txn

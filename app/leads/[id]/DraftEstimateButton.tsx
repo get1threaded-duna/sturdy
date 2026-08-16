@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { readError } from '@/lib/api-response';
 
 export function DraftEstimateButton({
   leadId,
@@ -30,8 +31,7 @@ export function DraftEstimateButton({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ overrideVisitGate }),
       });
-      const body = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(body.error || 'Could not draft an estimate.');
+      if (!response.ok) throw new Error(await readError(response, 'Could not draft an estimate.'));
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not draft an estimate.');

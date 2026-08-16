@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { readError } from '@/lib/api-response';
 
 export function AnalyzeLeadButton({ leadId, hasAnalysis }: { leadId: string; hasAnalysis: boolean }) {
   const router = useRouter();
@@ -13,8 +14,7 @@ export function AnalyzeLeadButton({ leadId, hasAnalysis }: { leadId: string; has
     setError('');
     try {
       const response = await fetch(`/api/leads/${encodeURIComponent(leadId)}/analyze`, { method: 'POST' });
-      const body = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(body.error || 'Photo analysis failed.');
+      if (!response.ok) throw new Error(await readError(response, 'Photo analysis failed.'));
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Photo analysis failed.');

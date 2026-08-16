@@ -7,7 +7,11 @@ import { draftEstimateForLead } from '@/lib/estimates/draft';
 // no anonymous path here (unlike intake). The draft is never sent anywhere —
 // see lib/estimates/draft.ts for the approval gate.
 
-export const maxDuration = 60;
+// Vision and estimate calls routinely run past a minute on real photo sets, and
+// this platform allows 300s. At 60 the invocation was killed mid-flight: the
+// browser got an empty body ("Unexpected end of JSON input") and any work in
+// after() died without running its own error handling.
+export const maxDuration = 300;
 
 export async function POST(request: Request, context: RouteContext<'/api/leads/[id]/estimate'>) {
   const builder = await getCurrentBuilder();

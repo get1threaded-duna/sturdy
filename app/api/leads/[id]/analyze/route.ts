@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 import { getCurrentBuilder } from '@/lib/subscription';
 import { analyzeLead } from '@/lib/lead-analysis';
 
-export const maxDuration = 60;
+// Vision and estimate calls routinely run past a minute on real photo sets, and
+// this platform allows 300s. At 60 the invocation was killed mid-flight: the
+// browser got an empty body ("Unexpected end of JSON input") and any work in
+// after() died without running its own error handling.
+export const maxDuration = 300;
 
 export async function POST(_request: Request, context: RouteContext<'/api/leads/[id]/analyze'>) {
   const builder = await getCurrentBuilder();

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { compressImage } from '@/lib/photo-compress';
+import { readError } from '@/lib/api-response';
 
 // Builder-facing, so the dark Sturdy chrome and trade shorthand — this is the
 // contractor entering a job they took the call for, not a homeowner being
@@ -86,12 +87,12 @@ export default function NewLeadForm() {
           photos: photos.map(dataUrl => ({ kind: 'context', dataUrl })),
         }),
       });
-      const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "That didn't save. Try again.");
+        setError(await readError(res, "That didn't save. Try again."));
         setBusy(false);
         return;
       }
+      const data = (await res.json()) as { leadId: string };
       // Full navigation so the freshly written lead is server-rendered.
       window.location.assign(`/leads/${data.leadId}`);
     } catch {

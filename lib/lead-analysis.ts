@@ -183,7 +183,9 @@ Set recommended_next_step to site_visit whenever confidence is below 0.65, or wh
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
     const response = await anthropic.messages.create({
       model: ANALYSIS_MODEL,
-      max_tokens: 1400,
+      // Enough headroom that a detailed read is never truncated mid-JSON;
+      // parseLeadAnalysis caps the lists afterwards regardless.
+      max_tokens: 4000,
       messages: [{ role: 'user', content: [...images, { type: 'text', text: prompt }] }],
       output_config: { format: { type: 'json_schema', schema: ANALYSIS_SCHEMA } },
     });
@@ -191,7 +193,16 @@ Set recommended_next_step to site_visit whenever confidence is below 0.65, or wh
       .filter((block): block is Anthropic.Messages.TextBlock => block.type === 'text')
       .map(block => block.text)
       .join('');
-    const analysis = parseLeadAnalysis(JSON.parse(text));
+    if (response.stop_reason === 'max_tokens') {
+      throw new Error('The photo read came back too long. Try again with fewer photos.');
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error('Sturdy could not read its own analysis. Try again.');
+    }
+    const analysis = parseLeadAnalysis(parsed);
 
     // The numeric threshold is authoritative even if the model's recommendation disagrees.
     if (analysis.confidence < VISIT_CONFIDENCE_THRESHOLD) {

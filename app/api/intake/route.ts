@@ -11,7 +11,11 @@ import {
   decodePhotos,
 } from '@/lib/leads/create';
 
-export const maxDuration = 60;
+// Vision and estimate calls routinely run past a minute on real photo sets, and
+// this platform allows 300s. At 60 the invocation was killed mid-flight: the
+// browser got an empty body ("Unexpected end of JSON input") and any work in
+// after() died without running its own error handling.
+export const maxDuration = 300;
 
 // Stage 1 — client intake. PUBLIC and ANONYMOUS: a homeowner submits photos with
 // no account (login friction kills intake conversion). Because there is no session,
