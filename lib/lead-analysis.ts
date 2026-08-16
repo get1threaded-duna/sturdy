@@ -6,6 +6,22 @@ export const ANALYSIS_MODEL = process.env.ANTHROPIC_VISION_MODEL || 'claude-sonn
 export const VISIT_CONFIDENCE_THRESHOLD = 0.65;
 const MAX_IMAGE_BYTES = 18_000_000;
 
+/**
+ * How long an in-flight analysis can hold its claim before another attempt may
+ * take it over.
+ *
+ * Analysis runs in `after()`, so if the serverless invocation is killed — a
+ * timeout, a deploy, a crash mid-request — neither the success path nor the
+ * catch runs, and the lead stays `analyzing` forever. Since a lead in that
+ * state is refused as "already running", it becomes permanently unanalyzable
+ * and unestimable: a lead that can never turn into money, with no way for a
+ * Builder to recover it short of editing the database.
+ *
+ * A generous ceiling (a real read is seconds to tens of seconds) so this only
+ * ever reclaims genuinely dead work, never a run still in progress.
+ */
+export const STALE_ANALYSIS_MS = 10 * 60 * 1000;
+
 export type LeadAnalysis = {
   summary: string;
   observed_conditions: string[];
@@ -88,16 +104,33 @@ export async function analyzeLead(leadId: string, builderId: string): Promise<An
 
   const { data: lead } = await supabase
     .from('leads')
-    .select('id, builder_id, category, note, status')
+    .select('id, builder_id, category, note, status, updated_at')
     .eq('id', leadId)
     .eq('builder_id', builderId)
     .maybeSingle();
   if (!lead) throw new Error('Lead not found.');
-  if (!['new', 'needs_visit'].includes(lead.status as string)) {
-    throw new Error(lead.status === 'analyzing' ? 'Analysis is already running.' : 'This lead cannot be analyzed now.');
+
+  const startable = ['new', 'needs_visit'];
+  if (!startable.includes(lead.status as string)) {
+    // A dead run's claim can be taken over; a live one cannot. Without this an
+    // interrupted analysis pins the lead forever — see STALE_ANALYSIS_MS.
+    const stale =
+      lead.status === 'analyzing' &&
+      Date.now() - new Date(lead.updated_at as string).getTime() > STALE_ANALYSIS_MS;
+    if (!stale) {
+      throw new Error(
+        lead.status === 'analyzing'
+          ? 'Analysis is already running.'
+          : 'This lead cannot be analyzed now.'
+      );
+    }
   }
 
   const originalStatus = lead.status as string;
+  // Where a failure should leave the lead. Reverting a reclaimed stale run to
+  // 'analyzing' would re-pin it for another ten minutes; 'new' is the honest
+  // state — nothing is running and the Builder can try again immediately.
+  const statusOnFailure = originalStatus === 'analyzing' ? 'new' : originalStatus;
   const { data: claimed } = await supabase
     .from('leads')
     .update({ status: 'analyzing' })
@@ -191,7 +224,7 @@ Set recommended_next_step to site_visit whenever confidence is below 0.65, or wh
   } catch (error) {
     await supabase
       .from('leads')
-      .update({ status: originalStatus })
+      .update({ status: statusOnFailure })
       .eq('id', leadId)
       .eq('builder_id', builderId)
       .eq('status', 'analyzing');

@@ -9,6 +9,7 @@ import ConfigError from '../ConfigError';
 import AccountNotLinked from '../AccountNotLinked';
 import { AnalyzeLeadButton } from './AnalyzeLeadButton';
 import { DraftEstimateButton } from './DraftEstimateButton';
+import { AnalysisPoller } from './AnalysisPoller';
 
 // Lead detail — the full intake in one card: photos, category, note, contact.
 // This is also the surface Stage 2's analysis and Stage 3's draft estimate will
@@ -163,7 +164,7 @@ export default async function LeadDetailPage({
               <AnalyzeLeadButton leadId={lead.id} hasAnalysis={Boolean(lead.analysis)} />
             )}
             {lead.status === 'analyzing' && (
-              <p style={{ fontSize: 11, color: C.blue, margin: '10px 0 0' }}>Reading photos now…</p>
+              <AnalysisPoller />
             )}
           </div>
         </section>
