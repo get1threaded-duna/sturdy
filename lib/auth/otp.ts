@@ -9,10 +9,17 @@
  *
  * A code sidesteps the whole problem: it is verified in the same context that
  * requested it. That also happens to suit the job — a contractor on site can
- * read six digits off a notification without leaving what they're doing.
+ * read the digits off a notification without leaving what they're doing.
+ *
+ * LENGTH IS NOT FIXED. Supabase's Email OTP Length is a dashboard setting
+ * (6–10, default 6), so hardcoding a length couples this file to a value
+ * nobody would think to check — change the setting and sign-in breaks with no
+ * trace in the codebase. Accept the whole supported range instead, and let
+ * Supabase reject a wrong code. That is its job, not ours.
  */
 
-export const OTP_LENGTH = 6;
+export const OTP_MIN_LENGTH = 6;
+export const OTP_MAX_LENGTH = 10;
 
 /**
  * Clean a typed or pasted code. People paste "123 456", copy a trailing space
@@ -20,10 +27,10 @@ export const OTP_LENGTH = 6;
  * failed sign-in.
  */
 export function normalizeOtp(input: string): string {
-  return input.replace(/\D/g, '').slice(0, OTP_LENGTH);
+  return input.replace(/\D/g, '').slice(0, OTP_MAX_LENGTH);
 }
 
-/** Whether a normalized code is ready to submit. */
+/** Whether a normalized code is long enough to be worth submitting. */
 export function isCompleteOtp(code: string): boolean {
-  return normalizeOtp(code).length === OTP_LENGTH;
+  return normalizeOtp(code).length >= OTP_MIN_LENGTH;
 }
