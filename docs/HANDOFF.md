@@ -181,6 +181,37 @@ because knowing a lead exists is the time-critical half.
 
 Builder-created leads deliberately send no notification.
 
+## 6e. Pricing calibration
+
+Stage 3's output is judged against jobs the Builder would actually quote. Prompt
+changes are easy to make and hard to evaluate; without a number someone stands
+behind, "better" is just a feeling.
+
+| Reference job | No Worries would charge | Notes |
+|---|---|---|
+| Mount one 40" TV on an **existing** wall bracket, dress power/HDMI to a nearby outlet | **$125 all-in** | ~1 hr labour plus a few dollars of clips/raceway. Recorded 2026-08-16. |
+
+At $85/hr standard, 30% markup, that job should draft near 1 hr × $85 plus a
+small materials line — roughly $136 with margin. Landing slightly high is the
+right direction for a draft the Builder edits down.
+
+**How this was originally wrong**, because the failure mode will recur: the
+first real draft came back at **$448.50 across five lines** — the task split
+into lift / inspect / route / contingency, each separately priced. Two prompt
+sentences caused it:
+
+1. *"bundle into 3–6 named scopes"* acted as a floor, so a one-line job was
+   split until it reached three.
+2. Nothing tied labour to the rate card, so the model invented $50 and $125
+   lump sums matching no hourly rate. **The rate card was decorative** — the
+   same estimate would have appeared at any hourly rate.
+
+Labour is now priced as hours × the Builder's rate (`quantity` in hours,
+`unit` `"hr"`), which makes every number auditable against the card. If an
+estimate ever looks wrong again, check the line *shape* first: too many lines,
+or a labour line whose unit isn't hours, points at the prompt rather than the
+rates.
+
 ## 7. Known issues / decisions in flight
 
 - **Structured outputs accept a narrow slice of JSON Schema.** Size and range
