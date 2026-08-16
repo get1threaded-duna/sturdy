@@ -82,24 +82,40 @@ export default async function LeadsPage() {
               Your intake link: <span style={{ color: C.blue }}>/p/{builder.slug}</span>
             </div>
           </div>
-          <form action="/auth/signout" method="post" style={{ margin: 0 }}>
-            <button
-              type="submit"
-              style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 6, color: C.faint,
-                fontSize: 10, letterSpacing: 2, textTransform: 'uppercase', padding: '5px 10px', cursor: 'pointer' }}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <Link
+              href="/leads/new"
+              style={{ border: `1px solid ${C.orange}`, borderRadius: 6, color: C.orange, textDecoration: 'none',
+                fontSize: 10, letterSpacing: 2, textTransform: 'uppercase', padding: '5px 10px' }}
             >
-              Sign out
-            </button>
-          </form>
+              + New lead
+            </Link>
+            <form action="/auth/signout" method="post" style={{ margin: 0 }}>
+              <button
+                type="submit"
+                style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 6, color: C.faint,
+                  fontSize: 10, letterSpacing: 2, textTransform: 'uppercase', padding: '5px 10px', cursor: 'pointer' }}
+              >
+                Sign out
+              </button>
+            </form>
+          </div>
         </div>
 
         {leads.length === 0 ? (
           <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 12, padding: '32px 20px', textAlign: 'center' }}>
             <p style={{ fontSize: 15, margin: '0 0 6px' }}>No leads yet.</p>
-            <p style={{ fontSize: 13, color: C.muted, margin: 0, lineHeight: 1.6 }}>
+            <p style={{ fontSize: 13, color: C.muted, margin: '0 0 14px', lineHeight: 1.6 }}>
               Send a customer to <span style={{ color: C.blue }}>/p/{builder.slug}</span> and their
-              photos will land here.
+              photos will land here — or add a job you took the call for yourself.
             </p>
+            <Link
+              href="/leads/new"
+              style={{ display: 'inline-block', border: `1px solid ${C.orange}`, borderRadius: 8, color: C.orange,
+                textDecoration: 'none', fontSize: 11, letterSpacing: 2, textTransform: 'uppercase', padding: '9px 16px' }}
+            >
+              + New lead
+            </Link>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
