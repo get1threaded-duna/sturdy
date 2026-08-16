@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { OTP_LENGTH, isCompleteOtp, normalizeOtp } from '@/lib/auth/otp';
+import { OTP_MAX_LENGTH, OTP_MIN_LENGTH, isCompleteOtp, normalizeOtp } from '@/lib/auth/otp';
 
 /**
  * Passwordless login for Builders. Supabase sends ONE email carrying both a
@@ -89,7 +89,7 @@ export default function LoginForm({ initialError }: { initialError?: string | nu
     e.preventDefault();
     const token = normalizeOtp(code);
     if (!isCompleteOtp(token)) {
-      setCodeError(`Enter all ${OTP_LENGTH} digits.`);
+      setCodeError(`That code looks too short — it should be at least ${OTP_MIN_LENGTH} digits.`);
       return;
     }
     setStatus('verifying');
@@ -136,7 +136,7 @@ export default function LoginForm({ initialError }: { initialError?: string | nu
         {status === 'sent' || status === 'verifying' ? (
           <form onSubmit={verifyCode}>
             <p style={{ color: '#7FD1A6', fontSize: 15, lineHeight: 1.5, margin: '0 0 16px' }}>
-              We sent a {OTP_LENGTH}-digit code to <strong>{email}</strong>. Enter it below.
+              We sent a sign-in code to <strong>{email}</strong>. Enter it below.
             </p>
             <input
               // inputMode + autoComplete let phones surface the code from the
@@ -148,9 +148,10 @@ export default function LoginForm({ initialError }: { initialError?: string | nu
               required
               value={code}
               onChange={(e) => setCode(normalizeOtp(e.target.value))}
-              placeholder="123456"
-              aria-label={`${OTP_LENGTH}-digit sign-in code`}
-              style={{ ...S.input, fontSize: 22, letterSpacing: 8, textAlign: 'center' }}
+              placeholder="Code from your email"
+              maxLength={OTP_MAX_LENGTH}
+              aria-label="Sign-in code from your email"
+              style={{ ...S.input, fontSize: 22, letterSpacing: 6, textAlign: 'center' }}
             />
             <button type="submit" disabled={status === 'verifying'} style={S.button(status === 'verifying')}>
               {status === 'verifying' ? 'Checking…' : 'Sign in'}

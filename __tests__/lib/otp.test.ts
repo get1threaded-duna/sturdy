@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OTP_LENGTH, isCompleteOtp, normalizeOtp } from '@/lib/auth/otp';
+import { OTP_MAX_LENGTH, OTP_MIN_LENGTH, isCompleteOtp, normalizeOtp } from '@/lib/auth/otp';
 
 // Someone reading a code off a phone notification will paste it with a space,
 // pick up a trailing newline from an email, or type O for zero. None of those
@@ -22,8 +22,12 @@ describe('normalizeOtp', () => {
     expect(normalizeOtp('12a34b56')).toBe('123456');
   });
 
-  it('truncates past the code length instead of silently accepting more', () => {
-    expect(normalizeOtp('1234567890')).toBe('123456');
+  it('keeps a longer code — Supabase supports up to 10 digits', () => {
+    expect(normalizeOtp('98855167')).toBe('98855167');
+  });
+
+  it('truncates past the longest supported code', () => {
+    expect(normalizeOtp('1'.repeat(OTP_MAX_LENGTH + 5))).toHaveLength(OTP_MAX_LENGTH);
   });
 
   it('returns empty for input with no digits', () => {
@@ -44,8 +48,15 @@ describe('isCompleteOtp', () => {
     expect(isCompleteOtp(partial)).toBe(false);
   });
 
-  it('agrees with OTP_LENGTH rather than hardcoding six', () => {
-    expect(isCompleteOtp('9'.repeat(OTP_LENGTH))).toBe(true);
-    expect(isCompleteOtp('9'.repeat(OTP_LENGTH - 1))).toBe(false);
+  it('accepts an 8-digit code, which is what production is configured to send', () => {
+    expect(isCompleteOtp('98855167')).toBe(true);
+  });
+
+  it.each([OTP_MIN_LENGTH, 7, 8, 9, OTP_MAX_LENGTH])('accepts %i digits', (len) => {
+    expect(isCompleteOtp('9'.repeat(len))).toBe(true);
+  });
+
+  it('rejects anything under the minimum', () => {
+    expect(isCompleteOtp('9'.repeat(OTP_MIN_LENGTH - 1))).toBe(false);
   });
 });
