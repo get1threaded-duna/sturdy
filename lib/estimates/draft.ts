@@ -190,7 +190,7 @@ export async function draftEstimateForLead(
       ? `- Specialty/licensed labor rate: $${dollars(rates.specialty_rate_cents)}/hr (electrical, HVAC diagnosis, finish carpentry, anything needing a licensed hand)`
       : '',
     rates.service_call_min_cents
-      ? `- Service call minimum: $${dollars(rates.service_call_min_cents)} — no estimate should total less than this`
+      ? `- Service call minimum: $${dollars(rates.service_call_min_cents)}. This is a FLOOR, not a target: price the work honestly, and only if the honest total falls below this does the minimum apply.`
       : '',
     rates.round_to_cents
       ? `- Round each line total to the nearest $${dollars(rates.round_to_cents)}.`
@@ -204,10 +204,14 @@ export async function draftEstimateForLead(
   const list = (key: string) =>
     Array.isArray(structured?.[key]) ? (structured[key] as string[]).join('; ') : 'none noted';
 
+  // The line count must follow the job, not a template. Asking for "3-6 scopes"
+  // made a one-hour TV mount come back as five lines — lift the TV, check the
+  // anchors, dress the cables, a contingency — each carrying its own price, for
+  // a total no homeowner would accept. A quote's shape is a pricing decision.
   const formatRule =
     rates.output_format === 'itemized'
-      ? 'OUTPUT FORMAT — ITEMIZED: break out individual materials and labor as separate lines. 5–10 items.'
-      : 'OUTPUT FORMAT — SCOPE-GROUPED: bundle related work into 3–6 named scopes the way a contractor writes a quote (e.g. "Drain line clearing & cleanup"), each with one bundled price covering its labor and materials. Put what is included in the description.';
+      ? 'OUTPUT FORMAT — ITEMIZED: list materials and labor separately. Use as many lines as the job genuinely has and no more.'
+      : 'OUTPUT FORMAT — SCOPE-GROUPED: write the job the way a contractor writes a quote — the FEWEST lines the work actually has. A job one person finishes in a single visit is normally ONE line. Split only where a customer would expect separate prices (different trades, different days, or optional work they might decline). Never split one continuous task into its steps: setup, the work itself, testing, and cleanup belong on the same line. Put what is included in the description.';
 
   const prompt = `You are drafting an estimate for a contractor, from photos their customer submitted and the field read below. This is a DRAFT the contractor will review and edit — never sent to anyone automatically.
 
@@ -229,9 +233,13 @@ ${rateLines}
 ${formatRule}
 
 PRICING RULES
+- LABOR IS HOURS x RATE. Estimate how long the work takes a competent tradesperson who does this for a living, then set quantity = hours, unit = "hr", and unit_cost = the hourly rate above. Never invent a lump sum. If a task takes 45 minutes, that is 0.75 hr — not a $50 charge.
+- Be honest about duration. Mounting a TV on an existing bracket is under an hour. Judge against how long the job really takes, not how many steps you can name.
 - Quote materials at actual cost. Do NOT pre-apply markup or margin — the contractor applies ${markupPct}% themselves afterward. Adding it here would double-count.
 - Price only work the field read supports. Do not invent scope you cannot see.
-- If the unknowns above could materially change the price, add a contingency line and say what it covers.
+- Add a contingency line ONLY when an unknown could plausibly move the price by more than about 20%. Routine work does not get one.
+- Never pad a small job to reach the service call minimum. Price the work honestly; the minimum is a floor applied afterward, not a target.
+- Sanity check before answering: would this contractor's customer accept this number for this job? A short, simple job must come out short and simple.
 
 SUMMARY RULE: project_summary describes ONLY the work — scope, location, materials. It is a line on a formal estimate, not a note to the customer. No pleasantries, no remarks about the client, no sales language.
 
