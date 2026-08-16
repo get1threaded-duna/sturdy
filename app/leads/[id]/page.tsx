@@ -223,21 +223,16 @@ export default async function LeadDetailPage({
             ) : (
               <p style={{ fontSize: 13, color: C.faint, margin: 0, lineHeight: 1.6 }}>
                 {lead.status === 'needs_visit'
-                  ? 'This job needs a site visit before it can be priced.'
+                  ? 'The read wasn’t confident enough to price this on its own.'
                   : 'No draft yet. Sturdy prices the job from the read above; you review every line.'}
               </p>
             )}
             <DraftEstimateButton
               leadId={lead.id}
               hasEstimate={Boolean(lead.estimate)}
-              disabled={lead.status === 'needs_visit' || !lead.analysis}
-              disabledReason={
-                lead.status === 'needs_visit'
-                  ? 'Go look at it first — Sturdy won’t price what it can’t see.'
-                  : !lead.analysis
-                    ? 'Analyze the photos first.'
-                    : undefined
-              }
+              needsVisit={lead.status === 'needs_visit' && Boolean(lead.analysis)}
+              disabled={!lead.analysis}
+              disabledReason={!lead.analysis ? 'Analyze the photos first.' : undefined}
             />
           </div>
         </section>
