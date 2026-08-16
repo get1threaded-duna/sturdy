@@ -2,6 +2,14 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { analyzeLead } from '@/lib/lead-analysis';
 import { notifyBuilderOfLead } from '@/lib/notify';
+import {
+  CATEGORY_MAX,
+  NAME_MAX,
+  NOTE_MAX,
+  clean,
+  createLead,
+  decodePhotos,
+} from '@/lib/leads/create';
 
 export const maxDuration = 60;
 
@@ -11,35 +19,12 @@ export const maxDuration = 60;
 // That makes validation here load-bearing — never trust the body.
 //
 // Photos arrive already compressed + EXIF-stripped by the browser (canvas
-// re-encode). We re-check size and MIME prefix server-side anyway.
+// re-encode). Size and MIME are re-checked server-side in decodePhotos.
+//
+// The lead itself is written by lib/leads/create.ts, shared with the Builder
+// path at /api/leads so both produce identical rows.
 
-const BUCKET = 'lead-photos';
-const MAX_PHOTOS = 8;
-const MAX_BYTES_PER_PHOTO = 3_000_000; // post-compression; generous headroom
 const RATE_LIMIT_PER_HOUR = 5;
-
-const CATEGORY_MAX = 80;
-const NOTE_MAX = 2000;
-const NAME_MAX = 120;
-
-type IncomingPhoto = { kind?: string; dataUrl?: string };
-
-const PHOTO_KINDS = new Set(['wide', 'close', 'context']);
-
-function clean(v: unknown, max: number): string {
-  return typeof v === 'string' ? v.trim().slice(0, max) : '';
-}
-
-/** Decode a base64 image data URL into bytes. Returns null if it isn't one. */
-function decodeDataUrl(dataUrl: string): Buffer | null {
-  const match = /^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/i.exec(dataUrl);
-  if (!match) return null;
-  try {
-    return Buffer.from(match[2], 'base64');
-  } catch {
-    return null;
-  }
-}
 
 export async function POST(req: NextRequest) {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -59,34 +44,18 @@ export async function POST(req: NextRequest) {
   const name = clean(body.name, NAME_MAX);
   const email = clean(body.email, NAME_MAX).toLowerCase();
   const phone = clean(body.phone, 40);
-  const rawPhotos = Array.isArray(body.photos) ? (body.photos as IncomingPhoto[]) : [];
 
   if (!builderSlug) return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
   if (!category) return NextResponse.json({ error: 'Pick what needs fixing.' }, { status: 400 });
   if (!email && !phone) {
     return NextResponse.json({ error: 'Add an email or a phone number.' }, { status: 400 });
   }
-  if (rawPhotos.length === 0) {
-    return NextResponse.json({ error: 'Add at least one photo.' }, { status: 400 });
-  }
-  if (rawPhotos.length > MAX_PHOTOS) {
-    return NextResponse.json({ error: `Up to ${MAX_PHOTOS} photos, please.` }, { status: 400 });
-  }
 
-  // Decode + validate every photo before writing anything.
-  const photos: { kind: string; bytes: Buffer }[] = [];
-  for (const p of rawPhotos) {
-    const bytes = typeof p?.dataUrl === 'string' ? decodeDataUrl(p.dataUrl) : null;
-    if (!bytes) return NextResponse.json({ error: 'One of those photos didn’t upload.' }, { status: 400 });
-    if (bytes.byteLength > MAX_BYTES_PER_PHOTO) {
-      return NextResponse.json({ error: 'One of those photos is too large.' }, { status: 400 });
-    }
-    photos.push({ kind: PHOTO_KINDS.has(String(p.kind)) ? String(p.kind) : 'context', bytes });
-  }
-
-  const supabase = createAdminClient();
+  const decoded = decodePhotos(body.photos);
+  if (!decoded.ok) return NextResponse.json({ error: decoded.error }, { status: decoded.status });
 
   // Resolve the Builder from the public slug.
+  const supabase = createAdminClient();
   const { data: builder } = await supabase
     .from('builders')
     .select('id')
@@ -95,80 +64,17 @@ export async function POST(req: NextRequest) {
   if (!builder) return NextResponse.json({ error: 'That link isn’t valid.' }, { status: 404 });
   const builderId = builder.id as string;
 
-  // Find an existing client for this Builder by whichever contact we were given.
-  let clientId: string | null = null;
-  const contactFilters = [email && `email.eq.${email}`, phone && `phone.eq.${phone}`]
-    .filter(Boolean)
-    .join(',');
-  if (contactFilters) {
-    const { data: existing } = await supabase
-      .from('clients')
-      .select('id')
-      .eq('builder_id', builderId)
-      .or(contactFilters)
-      .limit(1)
-      .maybeSingle();
-    if (existing) clientId = existing.id as string;
-  }
-
-  // Abuse guard: cap leads per contact per hour (spec Stage 1 edge case).
-  if (clientId) {
-    const since = new Date(Date.now() - 3600_000).toISOString();
-    const { count } = await supabase
-      .from('leads')
-      .select('id', { count: 'exact', head: true })
-      .eq('builder_id', builderId)
-      .eq('client_id', clientId)
-      .gte('created_at', since);
-    if ((count ?? 0) >= RATE_LIMIT_PER_HOUR) {
-      return NextResponse.json(
-        { error: 'You’ve sent several requests already — we’ll be in touch shortly.' },
-        { status: 429 }
-      );
-    }
-  } else {
-    const { data: created, error: clientErr } = await supabase
-      .from('clients')
-      .insert({ builder_id: builderId, name: name || null, email: email || null, phone: phone || null })
-      .select('id')
-      .single();
-    if (clientErr || !created) {
-      return NextResponse.json({ error: 'We couldn’t save that. Please try again.' }, { status: 500 });
-    }
-    clientId = created.id as string;
-  }
-
-  // Create the lead.
-  const { data: lead, error: leadErr } = await supabase
-    .from('leads')
-    .insert({ builder_id: builderId, client_id: clientId, category, note: note || null, status: 'new' })
-    .select('id')
-    .single();
-  if (leadErr || !lead) {
-    return NextResponse.json({ error: 'We couldn’t save that. Please try again.' }, { status: 500 });
-  }
-  const leadId = lead.id as string;
-
-  // Upload photos, then record them. Path is builder/lead scoped; the bucket is
-  // private, so the Builder app reads these through signed URLs.
-  const rows: { builder_id: string; lead_id: string; url: string; kind: string; exif_stripped: boolean }[] = [];
-  for (let i = 0; i < photos.length; i++) {
-    const { kind, bytes } = photos[i];
-    const path = `${builderId}/${leadId}/${i}-${kind}.jpg`;
-    const { error: upErr } = await supabase.storage
-      .from(BUCKET)
-      .upload(path, bytes, { contentType: 'image/jpeg', upsert: true });
-    if (upErr) continue; // one bad photo shouldn't sink the whole lead
-    rows.push({ builder_id: builderId, lead_id: leadId, url: path, kind, exif_stripped: true });
-  }
-
-  if (rows.length > 0) {
-    await supabase.from('lead_photos').insert(rows);
-  } else {
-    // Nothing stored — roll the lead back rather than leave the Builder a blank card.
-    await supabase.from('leads').delete().eq('id', leadId);
-    return NextResponse.json({ error: 'Your photos didn’t upload. Please try again.' }, { status: 502 });
-  }
+  const result = await createLead({
+    builderId,
+    category,
+    note,
+    name,
+    email,
+    phone,
+    photos: decoded.photos,
+    rateLimitPerHour: RATE_LIMIT_PER_HOUR,
+  });
+  if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
 
   // Post-response work. `after` keeps the serverless invocation alive without
   // making the homeowner wait on either step.
@@ -179,15 +85,15 @@ export async function POST(req: NextRequest) {
   // analysis takes seconds to tens of seconds. Neither can fail the request;
   // the lead is already saved and the homeowner already has their confirmation.
   after(async () => {
-    await notifyBuilderOfLead(leadId, builderId); // never throws by contract
+    await notifyBuilderOfLead(result.leadId, builderId); // never throws by contract
     if (process.env.ANTHROPIC_API_KEY) {
       try {
-        await analyzeLead(leadId, builderId);
+        await analyzeLead(result.leadId, builderId);
       } catch (error) {
         console.error('Lead photo analysis failed:', error);
       }
     }
   });
 
-  return NextResponse.json({ ok: true, leadId, photos: rows.length });
+  return NextResponse.json({ ok: true, leadId: result.leadId, photos: result.photoCount });
 }
