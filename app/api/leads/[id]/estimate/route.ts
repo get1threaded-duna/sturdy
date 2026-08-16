@@ -7,15 +7,29 @@ import { draftEstimateForLead } from '@/lib/estimates/draft';
 // no anonymous path here (unlike intake). The draft is never sent anywhere —
 // see lib/estimates/draft.ts for the approval gate.
 
-export const maxDuration = 60;
+// Vision and estimate calls routinely run past a minute on real photo sets, and
+// this platform allows 300s. At 60 the invocation was killed mid-flight: the
+// browser got an empty body ("Unexpected end of JSON input") and any work in
+// after() died without running its own error handling.
+export const maxDuration = 300;
 
-export async function POST(_request: Request, context: RouteContext<'/api/leads/[id]/estimate'>) {
+export async function POST(request: Request, context: RouteContext<'/api/leads/[id]/estimate'>) {
   const builder = await getCurrentBuilder();
   if (!builder) return NextResponse.json({ error: 'Sign in to draft an estimate.' }, { status: 401 });
 
+  // Overriding the site-visit gate is an explicit, per-request Builder decision,
+  // so it must be asked for — never a default, and never inferred.
+  let overrideVisitGate = false;
+  try {
+    const body = (await request.json()) as { overrideVisitGate?: unknown };
+    overrideVisitGate = body?.overrideVisitGate === true;
+  } catch {
+    // No body is the ordinary case: draft normally.
+  }
+
   const { id } = await context.params;
   try {
-    const draft = await draftEstimateForLead(id, builder.id);
+    const draft = await draftEstimateForLead(id, builder.id, { overrideVisitGate });
     return NextResponse.json(draft);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not draft an estimate.';

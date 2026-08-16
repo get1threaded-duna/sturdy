@@ -10,7 +10,11 @@ import {
   decodePhotos,
 } from '@/lib/leads/create';
 
-export const maxDuration = 60;
+// Vision and estimate calls routinely run past a minute on real photo sets, and
+// this platform allows 300s. At 60 the invocation was killed mid-flight: the
+// browser got an empty body ("Unexpected end of JSON input") and any work in
+// after() died without running its own error handling.
+export const maxDuration = 300;
 
 // Builder-created lead. The counterpart to /api/intake: same rows, different
 // door. Most contractor work never touches a form — it's a phone call, a

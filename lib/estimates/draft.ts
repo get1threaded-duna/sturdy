@@ -10,9 +10,13 @@ import { createAdminClient } from '@/lib/supabase/admin';
 //     is a separate, explicit Builder action (Stage 4). This is the liability
 //     shield — there is no code path here that puts a number in front of a
 //     client.
-//  2. A lead the analysis routed to `needs_visit` is NOT drafted. Below the
-//     confidence threshold the AI does not get to guess a price; the Builder
-//     goes and looks. Refusing is the correct outcome, not a failure.
+//  2. A lead the analysis routed to `needs_visit` is NOT drafted on its own.
+//     Below the confidence threshold the AI does not get to volunteer a price.
+//     Refusing is the correct outcome, not a failure.
+//
+//     The Builder can override this per lead. The gate constrains the model,
+//     not the licensed human reading it — they can see the listed unknowns and
+//     often already know the wall. An overridden draft says so in its notes.
 //
 // Security: like lib/lead-analysis.ts this runs under the service role (it needs
 // to read across tables and write estimates), so it re-checks builder_id on every
@@ -128,7 +132,8 @@ export function parseDraft(value: unknown): {
  */
 export async function draftEstimateForLead(
   leadId: string,
-  builderId: string
+  builderId: string,
+  options: { overrideVisitGate?: boolean } = {}
 ): Promise<DraftEstimate> {
   if (!process.env.ANTHROPIC_API_KEY) throw new Error('Estimate drafting is not configured.');
   const supabase = createAdminClient();
@@ -142,8 +147,16 @@ export async function draftEstimateForLead(
   if (!lead) throw new Error('Lead not found.');
 
   // Spec Stage 2/3: a low-confidence read routes to a site visit rather than a
-  // guessed price. Drafting anyway would be exactly the bluff the gate prevents.
-  if (lead.status === 'needs_visit') {
+  // guessed price. The gate exists so the MODEL never volunteers a number it
+  // can't justify — not to overrule the licensed contractor reading it.
+  //
+  // A Builder may override per lead. That is a different act from the AI
+  // guessing: they can see the unknowns listed above, they often already know
+  // the wall, and nothing here sends. Photos of interior work almost never
+  // resolve stud locations, wall type, or concealed wiring, so without an
+  // override the gate is unreachable for entire trades and Stage 3 never runs.
+  const overriding = lead.status === 'needs_visit' && options.overrideVisitGate === true;
+  if (lead.status === 'needs_visit' && !overriding) {
     throw new Error('This job needs a site visit before it can be priced.');
   }
 
@@ -222,32 +235,62 @@ PRICING RULES
 
 SUMMARY RULE: project_summary describes ONLY the work — scope, location, materials. It is a line on a formal estimate, not a note to the customer. No pleasantries, no remarks about the client, no sales language.
 
-Put assumptions, exclusions, and anything needing on-site confirmation in notes.`;
+Put assumptions, exclusions, and anything needing on-site confirmation in notes.${
+    overriding
+      ? `
+
+LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the contractor has asked for a starting point anyway. Price the most likely reading of the work, state every assumption you priced on in notes, and include a contingency line for the unknowns above. Do not pretend to a certainty the photos don't support.`
+      : ''
+  }`;
 
   const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   const response = await anthropic.messages.create({
     model: ESTIMATE_MODEL,
-    max_tokens: 2000,
+    // A scope-grouped estimate with descriptions, notes and assumptions runs
+    // well past 2000 tokens. Hitting the cap truncates the JSON mid-string and
+    // the whole draft is lost to a parse error — the model did the work and we
+    // threw it away. Headroom is far cheaper than a failed draft.
+    max_tokens: 8000,
     messages: [{ role: 'user', content: prompt }],
     output_config: { format: { type: 'json_schema', schema: DRAFT_SCHEMA } },
   });
+
+  // Truncation produces invalid JSON whose parse error ("Unterminated string in
+  // JSON at position …") tells a Builder nothing. Name the real cause.
+  if (response.stop_reason === 'max_tokens') {
+    throw new Error('The estimate came back too long to read. Try again — if it keeps happening, shorten the job note.');
+  }
 
   const text = response.content
     .filter((block): block is Anthropic.Messages.TextBlock => block.type === 'text')
     .map(block => block.text)
     .join('');
-  const draft = parseDraft(JSON.parse(text));
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Sturdy could not read the estimate it generated. Try again.');
+  }
+  const draft = parseDraft(parsed);
 
   // Persist: estimate header first, then line items. On line-item failure roll the
   // header back by hand rather than leaving an empty estimate (no wrapping txn
   // over PostgREST — a single-RPC insert is the Phase 2 hardening).
+  // Carry the override onto the estimate itself. Whoever reads this later —
+  // including the Builder in three weeks — should see that it was priced past a
+  // read that asked for a site visit, without having to reconstruct why.
+  const notes = overriding
+    ? `Priced from a low-confidence photo read at the contractor's request; a site visit was recommended. Confirm the assumptions below before sending.\n\n${draft.notes}`.trim()
+    : draft.notes;
+
   const { data: estimate, error: estErr } = await supabase
     .from('estimates')
     .insert({
       builder_id: builderId,
       lead_id: leadId,
       project_summary: draft.project_summary,
-      notes: draft.notes,
+      notes,
       markup_pct: markupPct,
       status: 'draft', // approval gate — never 'final' from here
     })
@@ -287,7 +330,7 @@ Put assumptions, exclusions, and anything needing on-site confirmation in notes.
   return {
     estimateId,
     project_summary: draft.project_summary,
-    notes: draft.notes,
+    notes,
     markup_pct: Number(markupPct),
     line_items: draft.line_items,
     subtotal_cents,
