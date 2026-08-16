@@ -25,6 +25,9 @@ Create `.env.local` in the repo root — git-ignored, never commit it. Shape is 
 | `SUPABASE_SERVICE_ROLE_KEY` | same page (**Reveal**) — server-only, bypasses RLS |
 | `ANTHROPIC_API_KEY` | console.anthropic.com |
 | `GROQ_API_KEY` | console.groq.com (Whisper transcription) |
+| `RESEND_API_KEY` | Resend → API Keys (Sending access). Without it lead notifications are simply off; intake still works |
+| `RESEND_FROM` | e.g. `Sturdy <noreply@getsturdy.app>` — must be on a domain verified in Resend |
+| `NEXT_PUBLIC_APP_URL` | `https://getsturdy.app`. Email links are built from it; a relative link is useless in an inbox |
 | `STRIPE_*` | Stripe dashboard — only needed for billing/Stage 5 |
 
 Vercel holds its own copy under Project → Settings → Environment Variables.
@@ -46,8 +49,9 @@ npm run build    # production build (the real CI gate)
 npm run lint     # ~19 pre-existing errors in app/page.tsx — known, unrelated
 ```
 
-Key routes: `/` (Builder estimate app) · `/login` (magic link) · `/leads` (lead
-inbox) · `/p/<builder-slug>` (client intake) · `/billing`.
+Key routes: `/` (Builder estimate app) · `/login` (emailed code or link) ·
+`/leads` (lead inbox) · `/leads/new` (Builder-created lead) ·
+`/p/<builder-slug>` (client intake) · `/billing`.
 
 ## 4. Supabase
 
@@ -85,27 +89,97 @@ Phase 1 = Stages 1–5 (the money loop).
 
 | Stage | State |
 |---|---|
-| 1 · Photo intake | **Done.** `/p/[builderSlug]` + `POST /api/intake`; verified live (lead + client + 3 photos persisted). Builder inbox at `/leads`. |
+| 1 · Photo intake | **Done, two doors.** `/p/[builderSlug]` + `POST /api/intake` for homeowners (anonymous, rate limited), and `/leads/new` + `POST /api/leads` for the Builder (session-scoped, no limit) — most contractor work arrives by phone or referral and never touches a form. Both call `lib/leads/create.ts`, so the rows are identical and cannot drift. Builder inbox at `/leads`. |
 | 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
-| 3 · Draft estimate | **Built; migration `0006` applied. Not yet exercised end-to-end** — the only test lead read at 45% confidence, so it routed to `needs_visit` and is correctly refused. Needs a clearer photo set to prove the happy path. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
+| 3 · Draft estimate | **Merged to `main` (PR #23); migration `0006` applied. Never exercised end-to-end** — tests and builds pass, but the AI path has not produced a single real draft. The only test lead read at 45% confidence, so it routed to `needs_visit` and was correctly refused. Submitting a lead with clearer photos through `/p/<slug>` is the outstanding proof. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
 | 4 · Quote page | Not started. Public `/p/[slug]/j/[quoteSlug]` via unguessable `public_slug`; needs a SECURITY DEFINER RPC (deliberately not in `0005`). |
 | 5 · Acceptance + deposit | Not started. E-signature, `acceptance_meta`, photo consent, Stripe deposit ≤30%. |
 
 Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Builders.
 
-## 6a. Not yet on `main`
+## 6a. Open work, in priority order
 
-`claude/stage-3-draft-estimate` → **PR #23**, open. Four commits:
+1. **Exercise Stage 3 for real.** Nothing has ever produced a draft estimate.
+   The fastest route is `/leads/new` with good photos AND known dimensions in
+   the note — both real leads so far (drywall, crown molding) correctly routed
+   to `needs_visit` because photos can't show linear feet or ceiling height.
+   Then draft from `/leads/[id]`. Until that happens Stage 3 is unproven, and
+   Stage 4 builds directly on its output.
+2. **Consolidate the builder rows.** Three logins each own a separate builder
+   (`No Worries Home Improvements`, `noworries-1llc`, `unikvsn`), so which email
+   you sign in with decides whether you see your work. The rate card and the
+   real leads live on the first. Repointing the other `profiles.builder_id`
+   values fixes it — no schema change. Do it before the pilot.
+3. **Stage 4**, the public quote page — see §6.
 
-| Commit | What |
+Everything through Stage 3 is on `main`. The rate card is correct as of
+2026-08-13 ($85 standard / $95 specialty / $145 service-call minimum / 30%
+markup / $25 rounding).
+
+## 6b. Hosts and domains
+
+**Canonical host: `https://getsturdy.app`.** Decided 2026-08-13. Quote links go
+out by text and email, so the shortest, most trustworthy host wins; `app.` reads
+as internal tooling to a homeowner.
+
+- `getsturdy.app` → the Next.js app on Vercel. Nameservers are Cloudflare's, so
+  the apex A record lives in Cloudflare, **DNS only** (grey cloud).
+- `app.getsturdy.app` → 308 redirect to the apex, set in Vercel. Kept only so
+  older links survive.
+- A Cloudflare Worker (`sturdy1`) previously held the apex and shadowed Vercel —
+  Cloudflare answers before Vercel ever sees the request. If the apex starts
+  serving something that isn't the app, check the Worker's routes first.
+- `NEXT_PUBLIC_APP_URL` must match the canonical host; email links are built
+  from it.
+
+**One host matters for auth.** Supabase session cookies are scoped to the host
+that set them. Signing in on one host and browsing another means every
+server-rendered page (`/leads`, `/leads/[id]`, `/billing`) sees no session and
+bounces to `/login`, while `/` still renders because it is a Client Component.
+Supabase → Authentication → URL Configuration must list the canonical host as
+Site URL and `<host>/auth/callback` as a redirect URL.
+
+## 6c. Auth
+
+Passwordless. One email carries **both** a six-digit code and a link; either
+signs you in.
+
+- **The code is the primary path.** A magic link cannot complete a sign-in for
+  an app launched from a phone's home screen: standalone web apps get a storage
+  container separate from the browser, so the PKCE verifier is written in the
+  app, the link opens in the browser, and the exchange has nothing to work with.
+  No amount of clearing caches fixes that. A code is verified in the same
+  context that requested it.
+- **Requires `{{ .Token }}` in the Supabase Magic Link email template.** Without
+  it the email carries only the link and the code box has nothing to accept.
+- The link still works on desktop, and must be opened in the same browser that
+  requested it, for the same PKCE reason.
+- `/auth/callback` reports the real failure reason to `/login`, which renders
+  it. Handles PKCE `code`, the `token_hash`/`type` format, and errors Supabase
+  returns before the app is involved.
+- **Sign out is `POST /auth/signout`.** POST only — a GET sign-out gets fetched
+  by link prefetchers and mail scanners, logging Builders out at random.
+- Supabase's built-in email sender is heavily rate limited ("email rate limit
+  exceeded"). Custom SMTP through Resend (`smtp.resend.com:587`, username the
+  literal `resend`, password an API key) is what makes auth usable.
+
+## 6d. Email
+
+Two consumers, one Resend key, and they are configured separately — rotating
+the key means updating both or magic links start 500ing:
+
+| Consumer | Where the key goes |
 |---|---|
-| `Add Stage 3: draft estimate from lead analysis` | `lib/estimates/draft.ts`, the route, the lead-detail draft panel, migration `0006`. |
-| `Fix structured-output schemas rejected by the API` | See §7. |
-| `Add navigation to the lead inbox` | `app/page.tsx` had zero links — `/leads` was URL-only. |
-| `Clear the resume pointer once an estimate is sent` | A sent quote no longer comes back as "Resume last estimate". |
+| Supabase magic links / codes | Supabase → Auth → Emails → SMTP → Password |
+| Lead notification emails | Vercel env → `RESEND_API_KEY` |
 
-The `claude-sonnet-5` vision-model fix merged separately as **PR #22** and is
-already on `main`.
+`lib/notify.ts` emails the Builder when a lead arrives, addressed from
+`profiles.email` (owners first). **It never throws** — it runs after the lead is
+saved and the homeowner has their confirmation, so a provider outage costs a
+notification, not a lead. It runs before analysis in the same `after()` block,
+because knowing a lead exists is the time-critical half.
+
+Builder-created leads deliberately send no notification.
 
 ## 7. Known issues / decisions in flight
 
@@ -121,6 +195,13 @@ already on `main`.
 - **`e2e` CI job now passes** (first green run on PR #23, after three earlier
   attempts died on GitHub Actions capacity failures). The Playwright suite is
   guarding something again — treat a red `e2e` as a real signal from here on.
+- **`npm audit` reports 6 vulnerabilities, deliberately unfixed.** Several are
+  high-severity Next.js advisories affecting `<= 16.3.0-preview.10` (middleware/
+  proxy bypass, SSRF in rewrites, cache confusion, Server Action DoS); 16.2.7 is
+  in range. Plus `dompurify` (moderate) and `js-yaml`/`brace-expansion` (high,
+  dev tree). `npm audit fix --force` would bump Next underneath a codebase whose
+  premise is that this Next differs from training data — do the upgrade
+  deliberately, on its own branch, after reading the migration notes.
 - **Draft resume is now send-aware.** `sturdy_draft` is cleared when a PDF is
   generated, so a finished quote no longer comes back as "Resume last estimate".
   The estimate stays in React state (re-send / convert to invoice still work);
@@ -128,14 +209,18 @@ already on `main`.
 - **Storage-key rename** `forge_*` → `sturdy_*` shipped. Devices with existing
   data will read empty (rate card, drafts, quote count). A one-time migration
   reading old keys → writing new ones is ~10 lines if wanted.
-- **No lead notification.** A homeowner submits and nothing alerts the Builder;
-  they must open `/leads`. Email-first (Resend/Postmark) is the cheap fix and
-  needs a provider key. Matters because "photo → quote < 4h" is a pilot metric.
+- **Lead notification shipped** — see §6d. Still no SMS; email is the only
+  channel, so "photo → quote < 4h" depends on the Builder seeing an inbox.
 - The legacy Builder estimate flow (`app/page.tsx`) still does not send its
   locally collected photos to the model. Stage 2 analyzes Client Portal lead
   photos; connecting legacy estimate photos is a separate cleanup.
 - **Anonymous intake writes use the service role** by necessity (no session
-  exists), so validation in `app/api/intake/route.ts` is load-bearing.
+  exists), so validation in `lib/leads/create.ts` (`clean`, `decodePhotos`) is
+  load-bearing and covered by `__tests__/lib/lead-create.test.ts`. The Builder
+  path takes ownership from the session and never from the request body.
+- **`/leads/new` partly closes the legacy-photo gap above**: a Builder can now
+  put their own site photos through Stage 2 and Stage 3. `app/page.tsx` still
+  doesn't send its photos to the model — that path remains separate.
 
 ## 8. Conventions that will bite you
 
