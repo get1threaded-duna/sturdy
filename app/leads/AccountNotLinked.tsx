@@ -28,12 +28,22 @@ export default function AccountNotLinked({ email }: { email: string | null }) {
           it has no builder record, so there are no leads to show. Signing in again
           won&apos;t change this — the account exists, the link to a business doesn&apos;t.
         </p>
-        <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: 0 }}>
-          If you have another email tied to your business, sign in with that one at{' '}
-          <a href="/login" style={{ color: C.blue }}>/login</a>. Otherwise the signup
-          trigger didn&apos;t run for this account and the <code style={{ fontSize: 12 }}>profiles</code>{' '}
-          row needs creating.
+        <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, margin: '0 0 20px' }}>
+          If your business is tied to a different email, sign out and use that one.
+          Otherwise the signup trigger didn&apos;t run for this account and the{' '}
+          <code style={{ fontSize: 12 }}>profiles</code> row needs creating.
         </p>
+        {/* Sign out, not a link to /login: the session is still valid, so /login
+            would just bounce back here. Switching accounts requires dropping it. */}
+        <form action="/auth/signout" method="post" style={{ margin: 0 }}>
+          <button
+            type="submit"
+            style={{ background: 'none', border: `1px solid ${C.blue}`, borderRadius: 8, color: C.blue,
+              fontSize: 11, letterSpacing: 2, textTransform: 'uppercase', padding: '9px 16px', cursor: 'pointer' }}
+          >
+            Sign out
+          </button>
+        </form>
       </div>
     </main>
   );

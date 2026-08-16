@@ -18,7 +18,10 @@ export interface CurrentBuilder {
 export type BuilderContext =
   | { state: 'signed_out' }
   | { state: 'no_builder'; email: string | null }
-  | { state: 'ready'; builder: CurrentBuilder };
+  // email travels with the ready state too: with several logins pointing at
+  // different businesses, "which account am I in?" is the first question an
+  // unexpectedly empty inbox raises.
+  | { state: 'ready'; builder: CurrentBuilder; email: string | null };
 
 /**
  * Resolve the signed-in user to their builder row via profiles.builder_id.
@@ -49,7 +52,7 @@ export async function getBuilderContext(): Promise<BuilderContext> {
     .maybeSingle();
   if (!builder) return { state: 'no_builder', email: user.email ?? null };
 
-  return { state: 'ready', builder: builder as CurrentBuilder };
+  return { state: 'ready', builder: builder as CurrentBuilder, email: user.email ?? null };
 }
 
 /**

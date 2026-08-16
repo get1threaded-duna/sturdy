@@ -69,9 +69,29 @@ export default async function LeadsPage() {
       </header>
 
       <div style={{ maxWidth: 640, margin: '0 auto', padding: '20px' }}>
-        <p style={{ fontSize: 12, color: C.faint, margin: '0 0 16px' }}>
-          Your intake link: <span style={{ color: C.blue }}>/p/{builder.slug}</span>
-        </p>
+        {/* Which business you're looking at, and how to leave. Several logins can
+            each own a different builder, so an empty inbox is ambiguous without
+            this — is there no work, or am I in the wrong account? */}
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 12, color: C.faint, lineHeight: 1.7 }}>
+            <div>
+              <span style={{ color: C.muted }}>{builder.business_name}</span>
+              {context.email && <> · {context.email}</>}
+            </div>
+            <div>
+              Your intake link: <span style={{ color: C.blue }}>/p/{builder.slug}</span>
+            </div>
+          </div>
+          <form action="/auth/signout" method="post" style={{ margin: 0 }}>
+            <button
+              type="submit"
+              style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 6, color: C.faint,
+                fontSize: 10, letterSpacing: 2, textTransform: 'uppercase', padding: '5px 10px', cursor: 'pointer' }}
+            >
+              Sign out
+            </button>
+          </form>
+        </div>
 
         {leads.length === 0 ? (
           <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 12, padding: '32px 20px', textAlign: 'center' }}>
