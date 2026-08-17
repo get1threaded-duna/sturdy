@@ -390,6 +390,7 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   }`;
 
   const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const startedAt = Date.now();
   const response = await anthropic.messages.create({
     model: ESTIMATE_MODEL,
     // A scope-grouped estimate with descriptions, notes and assumptions runs
@@ -411,6 +412,8 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
     .filter((block): block is Anthropic.Messages.TextBlock => block.type === 'text')
     .map(block => block.text)
     .join('');
+
+  console.log(`estimate-draft: ${Date.now() - startedAt}ms, model ${ESTIMATE_MODEL}`);
 
   let parsed: unknown;
   try {
