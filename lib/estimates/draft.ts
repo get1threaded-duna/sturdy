@@ -87,6 +87,11 @@ type BuilderRates = {
 
 const dollars = (cents: number) => (cents / 100).toFixed(2);
 
+// Applying a percentage markup to integer cents cannot always land exactly on a
+// round total, so a "rounded" quote may sit a cent or two above the increment.
+// Treat that as on-increment; see applyRateCardFloor.
+const ROUNDING_TOLERANCE_CENTS = 5;
+
 /** Parse and clamp the model's output. Never trust it straight into the DB. */
 export function parseDraft(value: unknown): {
   project_summary: string;
@@ -124,6 +129,81 @@ export function parseDraft(value: unknown): {
     notes: typeof raw.notes === 'string' ? raw.notes.trim() : '',
     line_items: line_items.slice(0, 20),
   };
+}
+
+/**
+ * Apply the parts of the rate card that are business rules rather than
+ * guidance: the service call minimum and the rounding increment.
+ *
+ * These were previously only described to the model, which is the wrong place
+ * for them. A prompt can be reasoned past — a real draft came back at $97
+ * against a $145 minimum — and a contractor's floor is not a matter of the
+ * model's judgement. Enforcing it here makes it arithmetic.
+ *
+ * The floor and rounding apply to the TOTAL the customer sees, after markup,
+ * because that is the number the minimum is about. Any shortfall is added as a
+ * visible line rather than by inflating someone else's labour hours: the
+ * Builder should be able to see exactly why the total moved.
+ *
+ * Rounding only ever goes up. Rounding a quote down gives away margin.
+ */
+export function applyRateCardFloor(
+  lineItems: DraftLineItem[],
+  markupPct: number,
+  serviceCallMinCents: number | null | undefined,
+  roundToCents: number | null | undefined
+): DraftLineItem[] {
+  const subtotal = lineItems.reduce(
+    (sum, item) => sum + Math.round(item.quantity * item.unit_cost_cents),
+    0
+  );
+  if (subtotal <= 0) return lineItems;
+
+  const multiplier = 1 + markupPct / 100;
+  const total = Math.round(subtotal * multiplier);
+
+  let target = total;
+  if (serviceCallMinCents && target < serviceCallMinCents) target = serviceCallMinCents;
+  if (roundToCents && roundToCents > 0) {
+    // Absorb the cent or two the markup arithmetic can leave behind. Without
+    // this, a total of $150.01 counts as "past $150" and rounds up to $175 —
+    // so every press of Draft again would climb another increment.
+    const overshoot = target % roundToCents;
+    target =
+      overshoot > 0 && overshoot <= ROUNDING_TOLERANCE_CENTS
+        ? target - overshoot
+        : Math.ceil(target / roundToCents) * roundToCents;
+  }
+  if (target <= total) return lineItems;
+
+  // Work backwards through the markup so the adjustment lands the TOTAL on the
+  // target rather than the subtotal. Dividing and rounding once lands a cent
+  // short — $149.99 against a $145 floor rounded to $150 — so solve for the
+  // smallest subtotal whose marked-up total actually clears the target. With an
+  // awkward markup the exact cent may be unreachable; never landing under it is
+  // what matters.
+  let needed = Math.round(target / multiplier);
+  while (Math.round(needed * multiplier) < target) needed += 1;
+  while (needed > 0 && Math.round((needed - 1) * multiplier) >= target) needed -= 1;
+
+  const shortfall = needed - subtotal;
+  if (shortfall <= 0) return lineItems;
+
+  const reason =
+    serviceCallMinCents && total < serviceCallMinCents
+      ? `Service call minimum ($${dollars(serviceCallMinCents)})`
+      : 'Rounding to the nearest booking increment';
+
+  return [
+    ...lineItems,
+    {
+      category: 'labor',
+      description: `${reason} — adjustment to reach this contractor's minimum charge for a visit`,
+      quantity: 1,
+      unit: 'job',
+      unit_cost_cents: shortfall,
+    },
+  ];
 }
 
 /**
@@ -280,7 +360,18 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   } catch {
     throw new Error('Sturdy could not read the estimate it generated. Try again.');
   }
-  const draft = parseDraft(parsed);
+  const parsedDraft = parseDraft(parsed);
+  // The minimum and rounding are the contractor's rules, applied in code rather
+  // than asked of the model. See applyRateCardFloor.
+  const draft = {
+    ...parsedDraft,
+    line_items: applyRateCardFloor(
+      parsedDraft.line_items,
+      Number(markupPct),
+      rates.service_call_min_cents,
+      rates.round_to_cents
+    ),
+  };
 
   // Persist: estimate header first, then line items. On line-item failure roll the
   // header back by hand rather than leaving an empty estimate (no wrapping txn
