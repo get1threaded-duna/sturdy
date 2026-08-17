@@ -7,6 +7,17 @@ export const VISIT_CONFIDENCE_THRESHOLD = 0.65;
 const MAX_IMAGE_BYTES = 18_000_000;
 
 /**
+ * How many photos actually reach the model.
+ *
+ * Vision latency scales with pixels, and the product promises an estimate in
+ * about ninety seconds. Eight photos of the same wall do not make the read
+ * eight times better — the first few establish the condition and the rest
+ * mostly repeat it. Every photo is still stored and shown to the Builder; this
+ * caps only what is sent for analysis.
+ */
+const MAX_IMAGES_ANALYZED = 4;
+
+/**
  * How long an in-flight analysis can hold its claim before another attempt may
  * take it over.
  *
@@ -154,6 +165,7 @@ export async function analyzeLead(leadId: string, builderId: string): Promise<An
     let totalBytes = 0;
     let omitted = 0;
     for (const photo of photoRows) {
+      if (images.length >= MAX_IMAGES_ANALYZED) { omitted += 1; continue; }
       const { data: blob, error } = await supabase.storage.from(BUCKET).download(photo.url as string);
       if (error || !blob) { omitted += 1; continue; }
       if (totalBytes + blob.size > MAX_IMAGE_BYTES) { omitted += 1; continue; }
@@ -181,6 +193,8 @@ Confidence rubric:
 Set recommended_next_step to site_visit whenever confidence is below 0.65, or when safety/licensing/diagnostic uncertainty makes remote estimating irresponsible.`;
 
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    // Timed because "it feels slow" is not something you can optimise against.
+    const startedAt = Date.now();
     const response = await anthropic.messages.create({
       model: ANALYSIS_MODEL,
       // Enough headroom that a detailed read is never truncated mid-JSON;
@@ -202,6 +216,9 @@ Set recommended_next_step to site_visit whenever confidence is below 0.65, or wh
     } catch {
       throw new Error('Sturdy could not read its own analysis. Try again.');
     }
+    console.log(
+      `lead-analysis: ${Date.now() - startedAt}ms, ${images.length} image(s), ${totalBytes} bytes, model ${ANALYSIS_MODEL}`
+    );
     const analysis = parseLeadAnalysis(parsed);
 
     // The numeric threshold is authoritative even if the model's recommendation disagrees.

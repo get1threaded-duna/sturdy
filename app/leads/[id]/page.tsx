@@ -10,6 +10,7 @@ import AccountNotLinked from '../AccountNotLinked';
 import { AnalyzeLeadButton } from './AnalyzeLeadButton';
 import { DraftEstimateButton } from './DraftEstimateButton';
 import { AnalysisPoller } from './AnalysisPoller';
+import { SendQuoteButton } from './SendQuoteButton';
 
 // Lead detail — the full intake in one card: photos, category, note, contact.
 // This is also the surface Stage 2's analysis and Stage 3's draft estimate will
@@ -219,6 +220,10 @@ export default async function LeadDetailPage({
                 <p style={{ fontSize: 11, color: C.faint, margin: '12px 0 0' }}>
                   Draft — nothing is sent until you approve it.
                 </p>
+                {/* Stage 4: the approval gate. Everything above this line is
+                    private; pressing it is what puts a price in front of a
+                    customer. */}
+                <SendQuoteButton estimateId={lead.estimate.id} />
               </>
             ) : (
               <p style={{ fontSize: 13, color: C.faint, margin: 0, lineHeight: 1.6 }}>
