@@ -16,13 +16,6 @@ async function stubBackend(page: Page) {
   await page.route('**/api/generate-estimate', (route) =>
     route.fulfill({ contentType: 'application/json', body: JSON.stringify({ estimate: MOCK_ESTIMATE }) })
   );
-  await page.addInitScript(() => {
-    (window as unknown as { __opened: number }).__opened = 0;
-    window.open = () => {
-      (window as unknown as { __opened: number }).__opened += 1;
-      return null;
-    };
-  });
 }
 
 // Skip onboarding, enter a job, and land on the estimate review screen.
@@ -103,12 +96,20 @@ test('sends the estimate and increments the saved quote count', async ({ page })
 
   await expect(page.evaluate(() => localStorage.getItem('sturdy_quote_count'))).resolves.toBeNull();
 
+  // Assert the OUTCOME — a PDF actually reaches the user — rather than which
+  // browser API delivered it. This test previously stubbed window.open and
+  // counted calls, so it broke the moment that stopped being how the file was
+  // delivered, while saying nothing about whether a Builder got their estimate.
+  const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: /SEND ESTIMATE/ }).click();
 
   // The button confirms the send...
   await expect(page.getByText('✓ ESTIMATE SENT')).toBeVisible();
-  // ...the PDF was opened...
-  await expect(page.evaluate(() => (window as unknown as { __opened: number }).__opened)).resolves.toBe(1);
+
+  // ...a PDF is delivered, named so it can be found later...
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^Estimate-\d{4}-\d{2}-\d{2}.*\.pdf$/);
+
   // ...and the quote count persisted.
   await expect(page.evaluate(() => localStorage.getItem('sturdy_quote_count'))).resolves.toBe('1');
 });
