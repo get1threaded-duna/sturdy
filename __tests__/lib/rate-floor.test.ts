@@ -24,13 +24,29 @@ function totalOf(items: DraftLineItem[], markup = MARKUP): number {
 }
 
 describe('applyRateCardFloor', () => {
+  it('never produces a total ending in stray cents — no $150.01 quotes', () => {
+    // Every floor/markup pairing that needs an adjustment, not just the tidy ones.
+    for (const markup of [0, 15, 30, 33.3, 45]) {
+      for (const hours of [0.25, 0.5, 0.75, 1, 1.5]) {
+        const result = applyRateCardFloor([labor(hours, 8500), clips(1000)], markup, {
+          serviceCallMinCents: MIN,
+          smallJobMinCents: SMALL_MIN,
+          smallJobMaxHours: 1,
+          roundToCents: ROUND,
+        });
+        const total = totalOf(result, markup);
+        if (result.length > 2) expect(total % 100).toBe(0);
+      }
+    }
+  });
+
   it('lifts a job priced under the minimum up to it', () => {
     const items = [labor(0.75, 8500)]; // $63.75 -> $82.88 with markup
     const result = applyRateCardFloor(items, MARKUP, { serviceCallMinCents: MIN });
     // Never under the floor. An awkward markup can make the exact cent
     // unreachable, so the guarantee is "at least", within a cent.
     expect(totalOf(result)).toBeGreaterThanOrEqual(MIN);
-    expect(totalOf(result)).toBeLessThan(MIN + 100);
+    expect(totalOf(result)).toBeLessThanOrEqual(MIN + 100);
   });
 
   it('adds the adjustment as a visible line rather than inflating existing work', () => {
@@ -50,7 +66,7 @@ describe('applyRateCardFloor', () => {
     const items = [labor(4, 8500)]; // $442.00
     const result = applyRateCardFloor(items, MARKUP, { roundToCents: ROUND });
     expect(totalOf(result)).toBeGreaterThanOrEqual(45000); // $450
-    expect(totalOf(result)).toBeLessThan(45100);
+    expect(totalOf(result)).toBeLessThanOrEqual(45100);
   });
 
   it('never rounds down — that would give away margin', () => {
@@ -64,7 +80,9 @@ describe('applyRateCardFloor', () => {
     const items = [{ ...labor(1, 10000), quantity: 1 }]; // $100 -> $130, not a multiple of 25
     const rounded = applyRateCardFloor(items, MARKUP, { roundToCents: ROUND });
     expect(totalOf(rounded)).toBeGreaterThanOrEqual(15000);
-    expect(totalOf(rounded)).toBeLessThan(15100);
+    // May sit up to a dollar above the increment: whole dollars beat exact
+    // multiples when the markup makes both impossible.
+    expect(totalOf(rounded)).toBeLessThanOrEqual(15100);
     // Applying it again must be a no-op, or repeated drafts would creep upward.
     expect(applyRateCardFloor(rounded, MARKUP, { roundToCents: ROUND })).toEqual(rounded);
   });
