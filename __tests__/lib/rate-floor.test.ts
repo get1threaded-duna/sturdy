@@ -8,6 +8,11 @@ import { applyRateCardFloor, type DraftLineItem } from '@/lib/estimates/draft';
 const MARKUP = 30;
 const MIN = 14500; // $145
 const ROUND = 2500; // $25
+const SMALL_MIN = 12500; // $125 — an hour or less
+
+function clips(cents: number): DraftLineItem {
+  return { category: 'materials', description: 'Cable clips', quantity: 1, unit: 'kit', unit_cost_cents: cents };
+}
 
 function labor(hours: number, rateCents: number): DraftLineItem {
   return { category: 'labor', description: 'Work', quantity: hours, unit: 'hr', unit_cost_cents: rateCents };
@@ -21,7 +26,7 @@ function totalOf(items: DraftLineItem[], markup = MARKUP): number {
 describe('applyRateCardFloor', () => {
   it('lifts a job priced under the minimum up to it', () => {
     const items = [labor(0.75, 8500)]; // $63.75 -> $82.88 with markup
-    const result = applyRateCardFloor(items, MARKUP, MIN, null);
+    const result = applyRateCardFloor(items, MARKUP, { serviceCallMinCents: MIN });
     // Never under the floor. An awkward markup can make the exact cent
     // unreachable, so the guarantee is "at least", within a cent.
     expect(totalOf(result)).toBeGreaterThanOrEqual(MIN);
@@ -30,7 +35,7 @@ describe('applyRateCardFloor', () => {
 
   it('adds the adjustment as a visible line rather than inflating existing work', () => {
     const items = [labor(0.75, 8500)];
-    const result = applyRateCardFloor(items, MARKUP, MIN, null);
+    const result = applyRateCardFloor(items, MARKUP, { serviceCallMinCents: MIN });
     expect(result).toHaveLength(2);
     expect(result[0]).toEqual(items[0]); // original untouched
     expect(result[1].description).toContain('Service call minimum');
@@ -38,12 +43,12 @@ describe('applyRateCardFloor', () => {
 
   it('leaves a job already above the minimum alone', () => {
     const items = [labor(4, 8500)]; // $340 -> $442 with markup
-    expect(applyRateCardFloor(items, MARKUP, MIN, null)).toEqual(items);
+    expect(applyRateCardFloor(items, MARKUP, { serviceCallMinCents: MIN })).toEqual(items);
   });
 
   it('rounds a total up to the increment', () => {
     const items = [labor(4, 8500)]; // $442.00
-    const result = applyRateCardFloor(items, MARKUP, null, ROUND);
+    const result = applyRateCardFloor(items, MARKUP, { roundToCents: ROUND });
     expect(totalOf(result)).toBeGreaterThanOrEqual(45000); // $450
     expect(totalOf(result)).toBeLessThan(45100);
   });
@@ -51,33 +56,72 @@ describe('applyRateCardFloor', () => {
   it('never rounds down — that would give away margin', () => {
     const items = [labor(4, 8500)];
     const before = totalOf(items);
-    const after = totalOf(applyRateCardFloor(items, MARKUP, null, ROUND));
+    const after = totalOf(applyRateCardFloor(items, MARKUP, { roundToCents: ROUND }));
     expect(after).toBeGreaterThan(before);
   });
 
   it('leaves a total already on the increment alone', () => {
     const items = [{ ...labor(1, 10000), quantity: 1 }]; // $100 -> $130, not a multiple of 25
-    const rounded = applyRateCardFloor(items, MARKUP, null, ROUND);
+    const rounded = applyRateCardFloor(items, MARKUP, { roundToCents: ROUND });
     expect(totalOf(rounded)).toBeGreaterThanOrEqual(15000);
     expect(totalOf(rounded)).toBeLessThan(15100);
     // Applying it again must be a no-op, or repeated drafts would creep upward.
-    expect(applyRateCardFloor(rounded, MARKUP, null, ROUND)).toEqual(rounded);
+    expect(applyRateCardFloor(rounded, MARKUP, { roundToCents: ROUND })).toEqual(rounded);
   });
 
-  it('applies the minimum first, then rounds — the TV mount case', () => {
-    const items = [labor(0.75, 8500), { category: 'materials' as const, description: 'Clips', quantity: 1, unit: 'kit', unit_cost_cents: 1000 }];
-    const result = applyRateCardFloor(items, MARKUP, MIN, ROUND);
-    expect(totalOf(result)).toBeGreaterThanOrEqual(15000); // $145 floor, rounded up to $150
-    expect(totalOf(result)).toBeLessThan(15100);
+  it('bills materials on top of the floor rather than using them to reach it', () => {
+    const items = [labor(0.75, 8500), clips(1000)];
+    const result = applyRateCardFloor(items, MARKUP, { serviceCallMinCents: MIN });
+    // $145 floor covers the labour; $10 of clips marked up is added above it.
+    expect(totalOf(result)).toBeGreaterThanOrEqual(MIN + 1300);
+    expect(totalOf(result)).toBeLessThan(MIN + 1400);
+  });
+
+  it('does not round a floored price — the floor is already the number', () => {
+    const items = [labor(0.75, 8500), clips(1000)];
+    const result = applyRateCardFloor(items, MARKUP, { serviceCallMinCents: MIN, roundToCents: ROUND });
+    // Rounding on top would push $158 to $175, past what the Builder charges.
+    expect(totalOf(result)).toBeLessThan(16000);
+  });
+
+  it('uses the small-job floor for an hour or less — the TV mount case', () => {
+    const items = [labor(0.75, 8500), clips(1000)];
+    const result = applyRateCardFloor(items, MARKUP, {
+      serviceCallMinCents: MIN,
+      smallJobMinCents: SMALL_MIN,
+      smallJobMaxHours: 1,
+      roundToCents: ROUND,
+    });
+    // $125 for the labour, clips on top — not the $145 truck-roll minimum.
+    expect(totalOf(result)).toBeGreaterThanOrEqual(SMALL_MIN + 1300);
+    expect(totalOf(result)).toBeLessThan(SMALL_MIN + 1400);
+    expect(result[result.length - 1].description).toContain('Small job minimum');
+  });
+
+  it('uses the full service call minimum once labour passes the threshold', () => {
+    const items = [labor(1.25, 8500)]; // $106.25 -> $138.13, still under $145
+    const result = applyRateCardFloor(items, MARKUP, {
+      serviceCallMinCents: MIN,
+      smallJobMinCents: SMALL_MIN,
+      smallJobMaxHours: 1,
+    });
+    expect(totalOf(result)).toBeGreaterThanOrEqual(MIN);
+    expect(result[result.length - 1].description).toContain('Service call minimum');
+  });
+
+  it('ignores the small-job floor when the Builder has not set one', () => {
+    const items = [labor(0.5, 8500)];
+    const result = applyRateCardFloor(items, MARKUP, { serviceCallMinCents: MIN, smallJobMaxHours: 1 });
+    expect(totalOf(result)).toBeGreaterThanOrEqual(MIN);
   });
 
   it('does nothing when neither rule is configured', () => {
     const items = [labor(0.75, 8500)];
-    expect(applyRateCardFloor(items, MARKUP, null, null)).toEqual(items);
+    expect(applyRateCardFloor(items, MARKUP, {})).toEqual(items);
   });
 
   it('does nothing to an empty-valued estimate rather than inventing a charge', () => {
     const items = [labor(0, 8500)];
-    expect(applyRateCardFloor(items, MARKUP, MIN, ROUND)).toEqual(items);
+    expect(applyRateCardFloor(items, MARKUP, { serviceCallMinCents: MIN, roundToCents: ROUND })).toEqual(items);
   });
 });

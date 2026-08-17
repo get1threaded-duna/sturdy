@@ -79,6 +79,8 @@ type BuilderRates = {
   standard_rate_cents: number | null;
   specialty_rate_cents: number | null;
   service_call_min_cents: number | null;
+  small_job_min_cents: number | null;
+  small_job_max_hours: number | null;
   default_markup_pct: number | null;
   round_to_cents: number | null;
   zip: string | null;
@@ -131,57 +133,104 @@ export function parseDraft(value: unknown): {
   };
 }
 
+/** The rate-card rules that are arithmetic rather than judgement. */
+export type RateFloorRules = {
+  serviceCallMinCents?: number | null;
+  /** Floor for jobs at or under smallJobMaxHours of labour. */
+  smallJobMinCents?: number | null;
+  smallJobMaxHours?: number | null;
+  roundToCents?: number | null;
+};
+
+const HOUR_UNITS = new Set(['hr', 'hrs', 'hour', 'hours']);
+
 /**
- * Apply the parts of the rate card that are business rules rather than
- * guidance: the service call minimum and the rounding increment.
+ * Apply the floors and rounding from the Builder's rate card.
  *
  * These were previously only described to the model, which is the wrong place
- * for them. A prompt can be reasoned past — a real draft came back at $97
- * against a $145 minimum — and a contractor's floor is not a matter of the
- * model's judgement. Enforcing it here makes it arithmetic.
+ * for them: a prompt can be reasoned past, and a real draft came back at $97
+ * against a $145 minimum. A contractor's floor is arithmetic.
  *
- * The floor and rounding apply to the TOTAL the customer sees, after markup,
- * because that is the number the minimum is about. Any shortfall is added as a
- * visible line rather than by inflating someone else's labour hours: the
- * Builder should be able to see exactly why the total moved.
+ * Three rules, in order:
  *
- * Rounding only ever goes up. Rounding a quote down gives away margin.
+ *  1. WHICH FLOOR. A single minimum prices small work wrong — $145 is right for
+ *     rolling a truck to a real job, not for hanging one TV on a bracket that
+ *     is already in the wall. Labour at or under smallJobMaxHours gets the
+ *     small-job floor instead.
+ *  2. MATERIALS SIT OUTSIDE THE FLOOR. Parts are billed at cost on top of
+ *     whichever minimum applies. A minimum covers a tradesperson's time; using
+ *     cable clips to help reach it charges twice for the same trip.
+ *  3. ROUNDING, applied last, to the grand total, and only ever upward —
+ *     rounding a quote down gives away margin.
+ *
+ * The shortfall is one visible line rather than inflated hours somewhere else:
+ * the Builder should see exactly why the total moved.
  */
 export function applyRateCardFloor(
   lineItems: DraftLineItem[],
   markupPct: number,
-  serviceCallMinCents: number | null | undefined,
-  roundToCents: number | null | undefined
+  rules: RateFloorRules
 ): DraftLineItem[] {
-  const subtotal = lineItems.reduce(
-    (sum, item) => sum + Math.round(item.quantity * item.unit_cost_cents),
-    0
-  );
+  const valueOf = (item: DraftLineItem) => Math.round(item.quantity * item.unit_cost_cents);
+  const subtotal = lineItems.reduce((sum, item) => sum + valueOf(item), 0);
   if (subtotal <= 0) return lineItems;
+
+  const materialsSubtotal = lineItems
+    .filter(item => item.category === 'materials')
+    .reduce((sum, item) => sum + valueOf(item), 0);
+  const laborSubtotal = subtotal - materialsSubtotal;
+
+  // Only genuinely hourly lines count toward the threshold. The adjustment line
+  // this function adds is priced per job, so re-running is a no-op.
+  const laborHours = lineItems
+    .filter(item => item.category === 'labor' && HOUR_UNITS.has(item.unit.trim().toLowerCase()))
+    .reduce((sum, item) => sum + item.quantity, 0);
+
+  const isSmallJob =
+    rules.smallJobMinCents != null &&
+    rules.smallJobMaxHours != null &&
+    laborHours > 0 &&
+    laborHours <= rules.smallJobMaxHours;
+  const floor = isSmallJob ? rules.smallJobMinCents : rules.serviceCallMinCents;
 
   const multiplier = 1 + markupPct / 100;
   const total = Math.round(subtotal * multiplier);
+  const laborTotal = Math.round(laborSubtotal * multiplier);
+  const materialsTotal = total - laborTotal;
 
   let target = total;
-  if (serviceCallMinCents && target < serviceCallMinCents) target = serviceCallMinCents;
-  if (roundToCents && roundToCents > 0) {
+  let reason = '';
+  if (floor && laborTotal < floor) {
+    target = floor + materialsTotal;
+    reason = isSmallJob
+      ? `Small job minimum ($${dollars(floor)}) — under ${rules.smallJobMaxHours} hr of labour`
+      : `Service call minimum ($${dollars(floor)})`;
+  }
+
+  // Rounding applies only to honestly-priced work. A floor is already a
+  // deliberate round number the Builder chose; rounding on top of it adjusts
+  // the price twice and overshoots what they said they charge — $125 + $13 of
+  // clips became $175 against a $25 increment.
+  const roundTo = reason ? null : rules.roundToCents;
+  if (roundTo && roundTo > 0) {
     // Absorb the cent or two the markup arithmetic can leave behind. Without
-    // this, a total of $150.01 counts as "past $150" and rounds up to $175 —
-    // so every press of Draft again would climb another increment.
-    const overshoot = target % roundToCents;
-    target =
-      overshoot > 0 && overshoot <= ROUNDING_TOLERANCE_CENTS
-        ? target - overshoot
-        : Math.ceil(target / roundToCents) * roundToCents;
+    // this, a total of $150.01 counts as "past $150" and rounds up to $175 — so
+    // every press of Draft again would climb another increment.
+    const overshoot = target % roundTo;
+    if (overshoot > 0 && overshoot <= ROUNDING_TOLERANCE_CENTS) {
+      target -= overshoot;
+    } else if (overshoot > 0) {
+      target = Math.ceil(target / roundTo) * roundTo;
+      if (!reason) reason = 'Rounded to the nearest booking increment';
+    }
   }
   if (target <= total) return lineItems;
 
   // Work backwards through the markup so the adjustment lands the TOTAL on the
   // target rather than the subtotal. Dividing and rounding once lands a cent
-  // short — $149.99 against a $145 floor rounded to $150 — so solve for the
-  // smallest subtotal whose marked-up total actually clears the target. With an
-  // awkward markup the exact cent may be unreachable; never landing under it is
-  // what matters.
+  // short — $149.99 against a $145 floor — so solve for the smallest subtotal
+  // whose marked-up total actually clears the target. With an awkward markup
+  // the exact cent may be unreachable; never landing under it is what matters.
   let needed = Math.round(target / multiplier);
   while (Math.round(needed * multiplier) < target) needed += 1;
   while (needed > 0 && Math.round((needed - 1) * multiplier) >= target) needed -= 1;
@@ -189,16 +238,11 @@ export function applyRateCardFloor(
   const shortfall = needed - subtotal;
   if (shortfall <= 0) return lineItems;
 
-  const reason =
-    serviceCallMinCents && total < serviceCallMinCents
-      ? `Service call minimum ($${dollars(serviceCallMinCents)})`
-      : 'Rounding to the nearest booking increment';
-
   return [
     ...lineItems,
     {
       category: 'labor',
-      description: `${reason} — adjustment to reach this contractor's minimum charge for a visit`,
+      description: reason || 'Minimum charge adjustment',
       quantity: 1,
       unit: 'job',
       unit_cost_cents: shortfall,
@@ -253,7 +297,7 @@ export async function draftEstimateForLead(
   const { data: builder } = await supabase
     .from('builders')
     .select(
-      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, default_markup_pct, round_to_cents, zip, output_format'
+      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, small_job_min_cents, small_job_max_hours, default_markup_pct, round_to_cents, zip, output_format'
     )
     .eq('id', builderId)
     .maybeSingle();
@@ -270,7 +314,11 @@ export async function draftEstimateForLead(
       ? `- Specialty/licensed labor rate: $${dollars(rates.specialty_rate_cents)}/hr (electrical, HVAC diagnosis, finish carpentry, anything needing a licensed hand)`
       : '',
     rates.service_call_min_cents
-      ? `- Service call minimum: $${dollars(rates.service_call_min_cents)}. This is a FLOOR, not a target: price the work honestly, and only if the honest total falls below this does the minimum apply.`
+      ? `- Service call minimum: $${dollars(rates.service_call_min_cents)}${
+          rates.small_job_min_cents && rates.small_job_max_hours
+            ? `, or $${dollars(rates.small_job_min_cents)} for jobs of ${rates.small_job_max_hours} hr labour or less`
+            : ''
+        }. These are FLOORS, applied automatically after you answer, and they cover labour only — materials are billed on top. Price the work honestly and do NOT pad toward them; padding produces a total above the minimum, which is worse than a short honest quote.`
       : '',
     rates.round_to_cents
       ? `- Round each line total to the nearest $${dollars(rates.round_to_cents)}.`
@@ -365,12 +413,12 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   // than asked of the model. See applyRateCardFloor.
   const draft = {
     ...parsedDraft,
-    line_items: applyRateCardFloor(
-      parsedDraft.line_items,
-      Number(markupPct),
-      rates.service_call_min_cents,
-      rates.round_to_cents
-    ),
+    line_items: applyRateCardFloor(parsedDraft.line_items, Number(markupPct), {
+      serviceCallMinCents: rates.service_call_min_cents,
+      smallJobMinCents: rates.small_job_min_cents,
+      smallJobMaxHours: rates.small_job_max_hours,
+      roundToCents: rates.round_to_cents,
+    }),
   };
 
   // Persist: estimate header first, then line items. On line-item failure roll the
