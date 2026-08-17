@@ -89,10 +89,12 @@ type BuilderRates = {
 
 const dollars = (cents: number) => (cents / 100).toFixed(2);
 
-// Applying a percentage markup to integer cents cannot always land exactly on a
-// round total, so a "rounded" quote may sit a cent or two above the increment.
-// Treat that as on-increment; see applyRateCardFloor.
-const ROUNDING_TOLERANCE_CENTS = 5;
+// A marked-up integer subtotal usually cannot land exactly on a $25 boundary —
+// with a 30% markup most multiples of 2500 are unreachable from any whole
+// number of cents. Quotes are therefore lifted to the next whole DOLLAR, which
+// can sit up to $1 above the increment. Treat that band as on-increment, or
+// each press of Draft again would round up again and climb forever.
+const ROUNDING_TOLERANCE_CENTS = 100;
 
 /** Parse and clamp the model's output. Never trust it straight into the DB. */
 export function parseDraft(value: unknown): {
@@ -231,9 +233,17 @@ export function applyRateCardFloor(
   // short — $149.99 against a $145 floor — so solve for the smallest subtotal
   // whose marked-up total actually clears the target. With an awkward markup
   // the exact cent may be unreachable; never landing under it is what matters.
+  // Land on a whole dollar. Solving the markup backwards for an exact target
+  // usually can't be hit to the cent, and the leftover surfaced as a $150.01
+  // quote — a number no contractor would hand anyone. Take the smallest
+  // subtotal that both clears the target and produces a whole-dollar total.
   let needed = Math.round(target / multiplier);
   while (Math.round(needed * multiplier) < target) needed += 1;
-  while (needed > 0 && Math.round((needed - 1) * multiplier) >= target) needed -= 1;
+  let guard = 0;
+  while (Math.round(needed * multiplier) % 100 !== 0 && guard < 500) {
+    needed += 1;
+    guard += 1;
+  }
 
   const shortfall = needed - subtotal;
   if (shortfall <= 0) return lineItems;
