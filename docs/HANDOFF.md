@@ -91,7 +91,7 @@ Phase 1 = Stages 1–5 (the money loop).
 |---|---|
 | 1 · Photo intake | **Done, two doors.** `/p/[builderSlug]` + `POST /api/intake` for homeowners (anonymous, rate limited), and `/leads/new` + `POST /api/leads` for the Builder (session-scoped, no limit) — most contractor work arrives by phone or referral and never touches a form. Both call `lib/leads/create.ts`, so the rows are identical and cannot drift. Builder inbox at `/leads`. |
 | 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
-| 3 · Draft estimate | **Merged to `main` (PR #23); migration `0006` applied. Never exercised end-to-end** — tests and builds pass, but the AI path has not produced a single real draft. The only test lead read at 45% confidence, so it routed to `needs_visit` and was correctly refused. Submitting a lead with clearer photos through `/p/<slug>` is the outstanding proof. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
+| 3 · Draft estimate | **Done and verified against a real job** — see §6e. A Builder can override the site-visit gate per lead ("Draft anyway"); the gate stops the model volunteering a price, not the licensed human. Floors, rounding and markup are enforced in `applyRateCardFloor`, not asked of the model. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
 | 4 · Quote page | Not started. Public `/p/[slug]/j/[quoteSlug]` via unguessable `public_slug`; needs a SECURITY DEFINER RPC (deliberately not in `0005`). |
 | 5 · Acceptance + deposit | Not started. E-signature, `acceptance_meta`, photo consent, Stripe deposit ≤30%. |
 
@@ -99,22 +99,17 @@ Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Build
 
 ## 6a. Open work, in priority order
 
-1. **Exercise Stage 3 for real.** Nothing has ever produced a draft estimate.
-   The fastest route is `/leads/new` with good photos AND known dimensions in
-   the note — both real leads so far (drywall, crown molding) correctly routed
-   to `needs_visit` because photos can't show linear feet or ceiling height.
-   Then draft from `/leads/[id]`. Until that happens Stage 3 is unproven, and
-   Stage 4 builds directly on its output.
-2. **Consolidate the builder rows.** Three logins each own a separate builder
+1. **Consolidate the builder rows.** Three logins each own a separate builder
    (`No Worries Home Improvements`, `noworries-1llc`, `unikvsn`), so which email
    you sign in with decides whether you see your work. The rate card and the
    real leads live on the first. Repointing the other `profiles.builder_id`
    values fixes it — no schema change. Do it before the pilot.
 3. **Stage 4**, the public quote page — see §6.
 
-Everything through Stage 3 is on `main`. The rate card is correct as of
-2026-08-13 ($85 standard / $95 specialty / $145 service-call minimum / 30%
-markup / $25 rounding).
+Everything through Stage 3 is on `main`. Rate card as of 2026-08-17: $85
+standard / $95 specialty / 30% markup / $25 rounding, with **two floors** —
+$145 service call, or $125 for jobs of 1 hr labour or less (`0007`). Materials
+are billed on top of whichever floor applies.
 
 ## 6b. Hosts and domains
 
@@ -180,6 +175,52 @@ notification, not a lead. It runs before analysis in the same `after()` block,
 because knowing a lead exists is the time-critical half.
 
 Builder-created leads deliberately send no notification.
+
+## 6e. Pricing calibration
+
+Stage 3's output is judged against jobs the Builder would actually quote. Prompt
+changes are easy to make and hard to evaluate; without a number someone stands
+behind, "better" is just a feeling.
+
+| Reference job | No Worries charges | Sturdy drafts | Status |
+|---|---|---|---|
+| Mount one 40" TV on an **existing** wall bracket, dress power/HDMI to a nearby outlet | **$125 all-in** | **$125.00** | ✅ matches, verified 2026-08-17 |
+
+The draft reaches it as 0.88 hr × $85 plus a small-job floor adjustment, landing
+on the floor exactly. Materials, when the job needs any, are billed on top.
+
+**How this was originally wrong**, because the failure mode will recur: the
+first real draft came back at **$448.50 across five lines** — the task split
+into lift / inspect / route / contingency, each separately priced. Two prompt
+sentences caused it:
+
+1. *"bundle into 3–6 named scopes"* acted as a floor, so a one-line job was
+   split until it reached three.
+2. Nothing tied labour to the rate card, so the model invented $50 and $125
+   lump sums matching no hourly rate. **The rate card was decorative** — the
+   same estimate would have appeared at any hourly rate.
+
+Labour is now priced as hours × the Builder's rate (`quantity` in hours,
+`unit` `"hr"`), which makes every number auditable against the card. If an
+estimate ever looks wrong again, check the line *shape* first: too many lines,
+or a labour line whose unit isn't hours, points at the prompt rather than the
+rates.
+
+**Everything after that came from putting rules in code rather than the
+prompt.** The same job went $448.50 → $97 → $150.01 → $125.00, and each wrong
+number had a distinct, findable cause:
+
+| Wrong | Why |
+|---|---|
+| $448.50 | "3–6 scopes" split a one-line job; labour was invented lump sums |
+| $97 | The $145 minimum existed only as a sentence in the prompt, and was ignored |
+| $150.01 | Solving the markup backwards left a stray cent, and a flat minimum priced small work as a truck roll |
+| **$125.00** | Two floors, materials excluded, whole dollars — all arithmetic |
+
+The rule of thumb this produced: **anything the Builder would call a policy —
+minimums, rounding, markup — belongs in `applyRateCardFloor`, not in the
+prompt.** The model decides how long work takes and what parts it needs. It
+does not decide what anything is worth.
 
 ## 7. Known issues / decisions in flight
 
