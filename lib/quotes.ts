@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -147,4 +147,75 @@ export async function sendEstimateAsQuote(
   }
 
   return { ok: true, slug };
+}
+
+/**
+ * A fingerprint of exactly what the customer agreed to.
+ *
+ * Stored on acceptance so a later edit to the estimate cannot silently rewrite
+ * history. If a dispute ever arises, the Builder can show that the accepted
+ * version hashes to this and a changed one doesn't.
+ *
+ * Built from the numbers and the words that carry obligation — line items,
+ * markup, summary, notes — in a fixed order, so the same quote always hashes
+ * the same way.
+ */
+export function quoteHash(quote: {
+  estimate: { project_summary: string | null; notes: string | null; markup_pct: number };
+  line_items: PublicQuote['line_items'];
+}): string {
+  const canonical = JSON.stringify({
+    summary: quote.estimate.project_summary ?? '',
+    notes: quote.estimate.notes ?? '',
+    markup: Number(quote.estimate.markup_pct),
+    items: quote.line_items.map(i => [i.description, i.quantity, i.unit, i.unit_cost_cents, i.category]),
+    total: quoteTotalCents(quote.line_items, Number(quote.estimate.markup_pct)),
+  });
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+type RpcResult = { ok: boolean; error?: string; already?: boolean; job_id?: string };
+
+/** Accept a quote on behalf of an anonymous homeowner. */
+export async function acceptQuote(input: {
+  builderSlug: string;
+  quoteSlug: string;
+  signatureName: string;
+  photoConsent: boolean;
+  hash: string;
+  ip: string;
+}): Promise<RpcResult> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('accept_quote', {
+    p_builder_slug: input.builderSlug,
+    p_quote_slug: input.quoteSlug,
+    p_sig_name: input.signatureName,
+    p_photo_consent: input.photoConsent,
+    p_hash: input.hash,
+    p_ip: input.ip,
+  });
+  if (error) {
+    console.error('accept_quote failed:', error.message);
+    return { ok: false, error: 'We could not record that. Please try again.' };
+  }
+  return data as RpcResult;
+}
+
+/** Ask for changes instead of accepting — the quote stays open either way. */
+export async function requestQuoteChanges(
+  builderSlug: string,
+  quoteSlug: string,
+  note: string
+): Promise<RpcResult> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('request_quote_changes', {
+    p_builder_slug: builderSlug,
+    p_quote_slug: quoteSlug,
+    p_note: note,
+  });
+  if (error) {
+    console.error('request_quote_changes failed:', error.message);
+    return { ok: false, error: 'We could not send that. Please try again.' };
+  }
+  return data as RpcResult;
 }

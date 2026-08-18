@@ -1,6 +1,7 @@
 import { after } from 'next/server';
 import { notFound } from 'next/navigation';
 import { formatMoney, getPublicQuote, quoteTotalCents, recordQuoteView } from '@/lib/quotes';
+import { AcceptQuote } from './AcceptQuote';
 
 // Stage 4 — the branded quote page.
 //
@@ -96,12 +97,23 @@ export default async function PublicQuotePage({
 
       {accepted ? (
         <p className="quote-status quote-accepted">You accepted this quote. We&apos;ll be in touch.</p>
-      ) : expires ? (
-        <p className="quote-status">
-          This quote holds until{' '}
-          {expires.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.
-        </p>
-      ) : null}
+      ) : (
+        <>
+          {/* Stage 5. The ask comes after the price and the details, never before:
+              nobody signs above the number they're agreeing to. */}
+          <AcceptQuote
+            builderSlug={builderSlug}
+            quoteSlug={quoteSlug}
+            businessName={builder.business_name}
+          />
+          {expires ? (
+            <p className="quote-status">
+              This quote holds until{' '}
+              {expires.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.
+            </p>
+          ) : null}
+        </>
+      )}
 
       <p className="portal-foot">Powered by Sturdy</p>
 
