@@ -46,6 +46,25 @@ export type LeadDetail = {
     created_at: string;
   } | null;
   estimate: LeadEstimate | null;
+  quote: LeadQuote | null;
+};
+
+/**
+ * The sent quote, as the Builder needs to see it: has anyone looked at it, has
+ * anyone signed it, and did they ask for something different.
+ *
+ * A change request that only lands in the database is worthless — the whole
+ * point of offering the customer somewhere to speak is that the Builder hears it.
+ */
+export type LeadQuote = {
+  status: string;
+  public_slug: string;
+  viewed_count: number;
+  expires_at: string | null;
+  accepted_at: string | null;
+  acceptance_sig_name: string | null;
+  photo_consent: boolean;
+  change_request_note: string | null;
 };
 
 /** The Stage 3 draft attached to this lead, newest first. */
@@ -115,6 +134,8 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
     clients: { name: string | null; email: string | null; phone: string | null } | null;
   };
 
+  const estimate = await getLeadEstimate(id);
+
   return {
     id: l.id,
     category: l.category,
@@ -124,8 +145,35 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
     client: l.clients,
     photos,
     analysis: (analysis as LeadDetail['analysis']) ?? null,
-    estimate: await getLeadEstimate(id),
+    estimate,
+    quote: estimate ? await getEstimateQuote(estimate.id) : null,
   };
+}
+
+/**
+ * The quote sent for this estimate, if one has been. Tolerates the pre-0009
+ * schema — `change_request_note` arrives in that migration, and a lead page
+ * that 500s because a migration hasn't run yet is worse than one missing a note.
+ */
+async function getEstimateQuote(estimateId: string): Promise<LeadQuote | null> {
+  const supabase = await createClient();
+  const columns =
+    'status, public_slug, viewed_count, expires_at, accepted_at, acceptance_sig_name, photo_consent';
+
+  const { data, error } = await supabase
+    .from('quotes')
+    .select(`${columns}, change_request_note`)
+    .eq('estimate_id', estimateId)
+    .maybeSingle();
+  if (!error) return (data as LeadQuote | null) ?? null;
+
+  const { data: fallback } = await supabase
+    .from('quotes')
+    .select(columns)
+    .eq('estimate_id', estimateId)
+    .maybeSingle();
+  if (!fallback) return null;
+  return { ...(fallback as Omit<LeadQuote, 'change_request_note'>), change_request_note: null };
 }
 
 /**

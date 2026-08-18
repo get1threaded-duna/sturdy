@@ -92,21 +92,22 @@ Phase 1 = Stages 1–5 (the money loop).
 | 1 · Photo intake | **Done, two doors.** `/p/[builderSlug]` + `POST /api/intake` for homeowners (anonymous, rate limited), and `/leads/new` + `POST /api/leads` for the Builder (session-scoped, no limit) — most contractor work arrives by phone or referral and never touches a form. Both call `lib/leads/create.ts`, so the rows are identical and cannot drift. Builder inbox at `/leads`. |
 | 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
 | 3 · Draft estimate | **Done and verified against a real job** — see §6e. A Builder can override the site-visit gate per lead ("Draft anyway"); the gate stops the model volunteering a price, not the licensed human. Floors, rounding and markup are enforced in `applyRateCardFloor`, not asked of the model. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
-| 4 · Quote page | Not started. Public `/p/[slug]/j/[quoteSlug]` via unguessable `public_slug`; needs a SECURITY DEFINER RPC (deliberately not in `0005`). |
-| 5 · Acceptance + deposit | Not started. E-signature, `acceptance_meta`, photo consent, Stripe deposit ≤30%. |
+| 4 · Quote page | **Done.** Public `/p/[builderSlug]/j/[quoteSlug]`, no login, warm/light portal styling. Reads through `get_public_quote` (SECURITY DEFINER, migration `0008`) so the route holds no elevated credential; unknown/unsent/expired slugs are all a bare 404. `public_slug` is 16 CSPRNG bytes — the slug *is* the credential. Views are counted in `after()`. The Builder gate is `SendQuoteButton`: it confirms, then hands back a link to copy — Sturdy never messages a customer on a contractor's behalf. |
+| 5 · Acceptance | **Done, minus the deposit.** Typed-name signature + timestamp + IP, photo consent captured at acceptance (spec Stage 5/8), and an "ask for changes" path so a customer who wants something different doesn't just go silent. `accept_quote` (migration `0009`) locks the row with `FOR UPDATE`, so a double-tap accepts once and creates one job; it flips the lead to `accepted` and inserts the `jobs` row that Stages 6–10 hang off. The acceptance hash is computed **server-side** from the quote as the DB returns it — a browser-supplied hash would defeat the point of recording one. The Builder sees opened-count, signature, consent, and any change request on `/leads/[id]`. |
+| 5b · Stripe deposit | **Deliberately not built.** Needs Connect onboarding and a decision on how money is taken. Half-built payments are worse than none. |
 
 Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Builders.
 
 ## 6a. Open work, in priority order
 
-1. **Consolidate the builder rows.** Three logins each own a separate builder
-   (`No Worries Home Improvements`, `noworries-1llc`, `unikvsn`), so which email
-   you sign in with decides whether you see your work. The rate card and the
-   real leads live on the first. Repointing the other `profiles.builder_id`
-   values fixes it — no schema change. Do it before the pilot.
-3. **Stage 4**, the public quote page — see §6.
+1. **Apply `0009_quote_acceptance.sql`** to production Supabase. Until it runs,
+   accepting a quote fails — the RPCs don't exist yet. `/leads/[id]` is written
+   to tolerate the pre-`0009` schema (the `change_request_note` read falls back),
+   so the page still renders in the meantime.
+2. **Stripe deposit** (Stage 5b) — blocked on a decision from the Builder about
+   Connect onboarding, not on code.
 
-Everything through Stage 3 is on `main`. Rate card as of 2026-08-17: $85
+Everything through Stage 5 is on `main`. Rate card as of 2026-08-17: $85
 standard / $95 specialty / 30% markup / $25 rounding, with **two floors** —
 $145 service call, or $125 for jobs of 1 hr labour or less (`0007`). Materials
 are billed on top of whichever floor applies.
