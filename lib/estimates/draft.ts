@@ -146,6 +146,61 @@ export type RateFloorRules = {
 
 const HOUR_UNITS = new Set(['hr', 'hrs', 'hour', 'hours']);
 
+const DISPOSAL_PATTERN = /\b(haul[- ]?away|haul[- ]?off|hauling|disposal|dispose|debris|dump(?:ing| fee)?|clean[- ]?up)\b/i;
+
+/**
+ * Fold haul-away and cleanup into the work they belong to.
+ *
+ * A contractor's invoice does not bill disposal separately — carting the old
+ * door away is part of replacing the door, and a customer reading "Haul away
+ * and disposal … $58.50" hears a surcharge for something they assumed was
+ * included. It reads as nickel-and-diming even when the total is fair.
+ *
+ * Merging is HOURS, not money: half an hour of hauling added to three hours of
+ * work is three and a half hours at the same rate. Nothing is given away and
+ * the rate on the line stays the rate on the rate card — inventing a blended
+ * rate to preserve a lump sum would make the Builder's own quote unreadable
+ * to them.
+ *
+ * Only merges into an hourly line at the same rate. A disposal line the model
+ * priced as a lump, or a dump fee that is genuinely a pass-through cost, is
+ * left alone rather than quietly rewritten.
+ */
+export function absorbDisposal(lineItems: DraftLineItem[]): DraftLineItem[] {
+  const isHourly = (item: DraftLineItem) => HOUR_UNITS.has(item.unit.trim().toLowerCase());
+  const isDisposal = (item: DraftLineItem) =>
+    item.category === 'labor' && isHourly(item) && DISPOSAL_PATTERN.test(item.description);
+
+  const disposal = lineItems.filter(isDisposal);
+  if (disposal.length === 0) return lineItems;
+
+  const remaining = lineItems.filter(item => !isDisposal(item));
+  // Merge into the biggest piece of work — that is the scope the customer
+  // thinks of as "the job", and where they already assume cleanup lives.
+  const host = remaining
+    .filter(item => item.category === 'labor' && isHourly(item))
+    .sort((a, b) => b.quantity * b.unit_cost_cents - a.quantity * a.unit_cost_cents)[0];
+  if (!host) return lineItems;
+
+  const mergeable = disposal.filter(item => item.unit_cost_cents === host.unit_cost_cents);
+  if (mergeable.length === 0) return lineItems;
+
+  const extraHours = mergeable.reduce((sum, item) => sum + item.quantity, 0);
+  const kept = lineItems.filter(item => !mergeable.includes(item));
+
+  return kept.map(item =>
+    item === host
+      ? {
+          ...item,
+          quantity: Number((item.quantity + extraHours).toFixed(2)),
+          description: DISPOSAL_PATTERN.test(item.description)
+            ? item.description
+            : `${item.description}, haul away and dispose of old materials`,
+        }
+      : item
+  );
+}
+
 /**
  * Apply the floors and rounding from the Builder's rate card.
  *
@@ -370,12 +425,34 @@ ${rateLines}
 
 ${formatRule}
 
+REMEDY RULE — READ THIS BEFORE PRICING ANYTHING
+Decide WHAT WORK TO DO before deciding what it costs. This is where estimates go
+wrong, not the arithmetic. A photo of a damaged item supports several remedies,
+and the cheapest defensible one is almost always the right quote:
+
+  repair / adjust / re-secure  <  replace the part  <  replace the whole unit
+
+Price the LEAST INVASIVE remedy the field read actually supports. A warped door
+gets rehung, reinforced and re-hardwared before it gets torn out and replaced. A
+customer who called about a door that sticks did not ask for a new door, and a
+quote that answers a question they didn't ask loses the job.
+
+Choose a fuller remedy ONLY when the read states the item is beyond repair —
+rot, structural failure, a safety defect, something missing outright. "Damaged",
+"warped", "worn" and "old" are repairable until the read says otherwise.
+
+When a bigger fix is genuinely plausible, price the smaller one and describe the
+alternative in notes: what would trigger it, and roughly what it would add. That
+gives the customer the choice and protects the contractor when the door comes
+off and the frame is rotten — without quoting the worst case up front.
+
 PRICING RULES
 - LABOR IS HOURS x RATE. Estimate how long the work takes a competent tradesperson who does this for a living, then set quantity = hours, unit = "hr", and unit_cost = the hourly rate above. Never invent a lump sum. If a task takes 45 minutes, that is 0.75 hr — not a $50 charge.
 - Be honest about duration. Mounting a TV on an existing bracket is under an hour. Judge against how long the job really takes, not how many steps you can name.
 - Quote materials at actual cost. Do NOT pre-apply markup or margin — the contractor applies ${markupPct}% themselves afterward. Adding it here would double-count.
 - Price only work the field read supports. Do not invent scope you cannot see.
 - Add a contingency line ONLY when an unknown could plausibly move the price by more than about 20%. Routine work does not get one.
+- Disposal, cleanup and haul-away are PART OF THE JOB, not a separate charge. Include the time in the labour hours and say so in the description. Never write a standalone "haul away" or "disposal" line — a customer reads it as a surcharge for something they assumed was included.
 - Never pad a small job to reach the service call minimum. Price the work honestly; the minimum is a floor applied afterward, not a target.
 - Sanity check before answering: would this contractor's customer accept this number for this job? A short, simple job must come out short and simple.
 
@@ -426,7 +503,9 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   // than asked of the model. See applyRateCardFloor.
   const draft = {
     ...parsedDraft,
-    line_items: applyRateCardFloor(parsedDraft.line_items, Number(markupPct), {
+    // Disposal is folded in before the floor is applied, so its hours count
+    // toward the work rather than standing as a line the floor then tops up.
+    line_items: applyRateCardFloor(absorbDisposal(parsedDraft.line_items), Number(markupPct), {
       serviceCallMinCents: rates.service_call_min_cents,
       smallJobMinCents: rates.small_job_min_cents,
       smallJobMaxHours: rates.small_job_max_hours,
