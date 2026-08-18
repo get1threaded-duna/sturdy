@@ -39,7 +39,7 @@ language plpgsql
 volatile
 security definer
 set search_path = public, pg_temp
-as $$
+as $fn$
 declare
   v_quote   public.quotes%rowtype;
   v_builder uuid;
@@ -102,7 +102,7 @@ begin
 
   return jsonb_build_object('ok', true, 'job_id', v_job);
 end;
-$$;
+$fn$;
 
 -- Spec Stage 5 edge case: a customer who wants something different should be
 -- able to say so, rather than silently ghosting the Builder.
@@ -116,7 +116,7 @@ language plpgsql
 volatile
 security definer
 set search_path = public, pg_temp
-as $$
+as $fn$
 declare
   v_id uuid;
 begin
@@ -143,7 +143,7 @@ begin
 
   return jsonb_build_object('ok', true);
 end;
-$$;
+$fn$;
 
 grant execute on function public.accept_quote(text, text, text, boolean, text, text) to anon, authenticated;
 grant execute on function public.request_quote_changes(text, text, text) to anon, authenticated;
