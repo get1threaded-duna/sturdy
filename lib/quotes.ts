@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
 import { createClient } from '@/lib/supabase/server';
+import { estimateTotalCents } from '@/lib/pricing/total';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 // Stage 4 — turning an approved estimate into a quote a homeowner can open.
@@ -34,18 +35,20 @@ export type PublicQuote = {
     description: string;
     quantity: number;
     unit: string;
+    /** Customer price per unit. Materials include their tiered markup (0010). */
     unit_cost_cents: number;
+    cost_cents?: number | null;
     category: string;
   }[];
 };
 
-/** What the homeowner owes, with the Builder's markup applied. */
+/**
+ * What the homeowner owes. Delegates to the shared total so the quote page, the
+ * lead page and the PDF cannot drift apart — a customer and a contractor
+ * reading different numbers for the same job is the worst bug in this product.
+ */
 export function quoteTotalCents(items: PublicQuote['line_items'], markupPct: number): number {
-  const subtotal = items.reduce(
-    (sum, item) => sum + Math.round(item.quantity * item.unit_cost_cents),
-    0
-  );
-  return Math.round(subtotal * (1 + markupPct / 100));
+  return estimateTotalCents(items, markupPct);
 }
 
 export function formatMoney(cents: number): string {

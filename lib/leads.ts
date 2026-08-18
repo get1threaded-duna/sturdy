@@ -81,7 +81,10 @@ export type LeadEstimate = {
     description: string;
     quantity: number;
     unit: string;
+    /** Customer price per unit. Materials include their tiered markup (0010). */
     unit_cost_cents: number;
+    /** True cost. Its presence marks an estimate priced the tiered way. */
+    cost_cents: number | null;
   }[];
   subtotal_cents: number;
 };
@@ -195,7 +198,7 @@ async function getLeadEstimate(leadId: string): Promise<LeadEstimate | null> {
 
   const { data: items } = await supabase
     .from('line_items')
-    .select('id, category, description, quantity, unit, unit_cost_cents')
+    .select('id, category, description, quantity, unit, unit_cost_cents, cost_cents')
     .eq('estimate_id', estimate.id)
     .order('position', { ascending: true });
 
