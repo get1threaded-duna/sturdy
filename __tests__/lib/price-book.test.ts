@@ -5,6 +5,8 @@ import {
   matchedTaskIds,
   type BuilderTask,
 } from '@/lib/pricing/price-book';
+import { applyMaterialsMarkup } from '@/lib/estimates/draft';
+import { DEFAULT_MATERIALS_BANDS } from '@/lib/pricing/materials';
 
 // The model picks which task applies; the code decides what it costs. Without
 // that split the model "uses" a $150 task and writes $165 because the job looked
@@ -143,5 +145,39 @@ describe('matchedTaskIds', () => {
 
   it('reports nothing when no line used the book', () => {
     expect(matchedTaskIds([{ task_ref: null }], [task()])).toEqual([]);
+  });
+});
+
+// The estimator runs applyMaterialsMarkup and then applyPriceBook. Order is the
+// whole point: a book price is already what the customer pays, so it has to
+// overwrite a marked-up materials line rather than be marked up again.
+describe('price book vs materials markup', () => {
+  const paint = {
+    category: 'materials' as const,
+    description: 'Paint - Walls',
+    quantity: 1,
+    unit: 'job',
+    unit_cost_cents: 4000, // what the Builder paid
+    task_ref: 'Paint - Walls',
+  };
+  const book = [task({ name: 'Paint - Walls', price_cents: 5000, kind: 'fixed' })];
+
+  it("the Builder's own price is the final answer, not an input to more arithmetic", () => {
+    const marked = applyMaterialsMarkup([paint], DEFAULT_MATERIALS_BANDS);
+    expect(marked[0].unit_cost_cents).toBe(4600); // 40 + 15%
+
+    const [final] = applyPriceBook(marked, book);
+    expect(final.unit_cost_cents).toBe(5000); // the book wins
+  });
+
+  it('still records what the Builder paid, so margin stays visible', () => {
+    const [final] = applyPriceBook(applyMaterialsMarkup([paint], DEFAULT_MATERIALS_BANDS), book);
+    expect(final.cost_cents).toBe(4000);
+  });
+
+  it('marks up a material the book does not cover', () => {
+    const unlisted = { ...paint, description: 'Caulk', task_ref: null };
+    const [final] = applyPriceBook(applyMaterialsMarkup([unlisted], DEFAULT_MATERIALS_BANDS), book);
+    expect(final.unit_cost_cents).toBe(4600);
   });
 });

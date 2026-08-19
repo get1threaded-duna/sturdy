@@ -21,6 +21,10 @@ export type LeadRow = {
   created_at: string;
   clients: { name: string | null; email: string | null; phone: string | null } | null;
   lead_photos: { id: string }[];
+  /** First photo, signed for display. Null when there are none, or signing failed. */
+  thumbUrl: string | null;
+  /** Who signed the quote and when, for leads that have been accepted. */
+  acceptance: { name: string | null; at: string } | null;
 };
 
 export type LeadPhoto = { id: string; kind: string | null; signedUrl: string | null };
@@ -81,7 +85,10 @@ export type LeadEstimate = {
     description: string;
     quantity: number;
     unit: string;
+    /** Customer price per unit. Materials include their tiered markup (0010). */
     unit_cost_cents: number;
+    /** True cost. Its presence marks an estimate priced the tiered way. */
+    cost_cents: number | null;
   }[];
   subtotal_cents: number;
 };
@@ -91,13 +98,99 @@ export async function listLeads(): Promise<LeadRow[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from('leads')
-    .select('id, category, note, status, created_at, clients(name, email, phone), lead_photos(id)')
+    .select(
+      'id, category, note, status, created_at, clients(name, email, phone), lead_photos(id, url, created_at)'
+    )
     .order('created_at', { ascending: false })
     .limit(100);
   // A failed read here renders as "No leads yet" — indistinguishable from a
   // genuinely empty inbox, and a missed lead is missed work. Say so in the logs.
   if (error) console.error('listLeads failed:', error.message);
-  return (data as LeadRow[] | null) ?? [];
+
+  const rows = (data as (LeadRow & { lead_photos: ListPhoto[] })[] | null) ?? [];
+  if (rows.length === 0) return [];
+
+  const [thumbs, acceptances] = await Promise.all([signThumbs(rows), listAcceptances()]);
+
+  return rows.map(row => ({
+    ...row,
+    thumbUrl: thumbs.get(row.id) ?? null,
+    acceptance: acceptances.get(row.id) ?? null,
+  }));
+}
+
+type ListPhoto = { id: string; url: string; created_at: string };
+
+/**
+ * One signed thumbnail per lead, in a single storage call.
+ *
+ * A wall of identical text rows is hard to scan; the photo is how a Builder
+ * recognises the job they took the call about. Signing per-lead would be N
+ * round trips on the inbox's critical path, so they are batched.
+ *
+ * The paths come from an RLS-scoped read above, which is what makes it safe to
+ * sign them with the service role.
+ */
+async function signThumbs(
+  rows: { id: string; lead_photos: ListPhoto[] }[]
+): Promise<Map<string, string>> {
+  const first = rows
+    .map(row => {
+      const photos = [...(row.lead_photos ?? [])].sort((a, b) =>
+        a.created_at < b.created_at ? -1 : 1
+      );
+      return photos[0] ? { leadId: row.id, path: photos[0].url } : null;
+    })
+    .filter((entry): entry is { leadId: string; path: string } => entry !== null);
+
+  const out = new Map<string, string>();
+  if (first.length === 0) return out;
+
+  const admin = createAdminClient();
+  const { data } = await admin.storage
+    .from(BUCKET)
+    .createSignedUrls(first.map(f => f.path), SIGNED_URL_TTL);
+
+  first.forEach((entry, i) => {
+    const signed = data?.[i]?.signedUrl;
+    // A thumbnail that won't sign is a missing image, not a missing lead.
+    if (signed) out.set(entry.leadId, signed);
+  });
+  return out;
+}
+
+/**
+ * Who signed, keyed by lead.
+ *
+ * "Accepted" alone is the least useful version of good news — the Builder's
+ * next question is always who agreed and when. RLS scopes both tables, so this
+ * only ever returns their own quotes.
+ */
+async function listAcceptances(): Promise<Map<string, { name: string | null; at: string }>> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from('quotes')
+    .select('accepted_at, acceptance_sig_name, estimates!inner(lead_id)')
+    .eq('status', 'accepted')
+    .not('accepted_at', 'is', null);
+
+  const out = new Map<string, { name: string | null; at: string }>();
+  if (error || !data) {
+    if (error) console.error('listAcceptances failed:', error.message);
+    return out;
+  }
+
+  for (const row of data as unknown as {
+    accepted_at: string;
+    acceptance_sig_name: string | null;
+    estimates: { lead_id: string | null } | { lead_id: string | null }[] | null;
+  }[]) {
+    const estimate = Array.isArray(row.estimates) ? row.estimates[0] : row.estimates;
+    if (estimate?.lead_id) {
+      out.set(estimate.lead_id, { name: row.acceptance_sig_name, at: row.accepted_at });
+    }
+  }
+  return out;
 }
 
 /** One lead with photos (signed) and its analysis, or null if not theirs / missing. */
@@ -195,7 +288,7 @@ async function getLeadEstimate(leadId: string): Promise<LeadEstimate | null> {
 
   const { data: items } = await supabase
     .from('line_items')
-    .select('id, category, description, quantity, unit, unit_cost_cents')
+    .select('id, category, description, quantity, unit, unit_cost_cents, cost_cents')
     .eq('estimate_id', estimate.id)
     .order('position', { ascending: true });
 

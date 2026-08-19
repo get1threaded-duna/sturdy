@@ -11,6 +11,7 @@ import { AnalyzeLeadButton } from './AnalyzeLeadButton';
 import { DraftEstimateButton } from './DraftEstimateButton';
 import { AnalysisPoller } from './AnalysisPoller';
 import { SendQuoteButton } from './SendQuoteButton';
+import { estimateTotalCents } from '@/lib/pricing/total';
 import { QuoteLink } from './QuoteLink';
 
 // Lead detail — the full intake in one card: photos, category, note, contact.
@@ -207,10 +208,10 @@ export default async function LeadDetailPage({
                 ))}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: 12 }}>
                   <span style={{ fontSize: 11, letterSpacing: 2, textTransform: 'uppercase', color: C.faint }}>
-                    Total · incl. {Number(lead.estimate.markup_pct)}% margin
+                    Total · incl. {Number(lead.estimate.markup_pct)}% on labour
                   </span>
                   <span style={{ fontSize: 22, color: C.orange, fontVariantNumeric: 'tabular-nums' }}>
-                    {money(lead.estimate.subtotal_cents * (1 + Number(lead.estimate.markup_pct) / 100))}
+                    {money(estimateTotalCents(lead.estimate.line_items, Number(lead.estimate.markup_pct)))}
                   </span>
                 </div>
                 {lead.estimate.notes && (

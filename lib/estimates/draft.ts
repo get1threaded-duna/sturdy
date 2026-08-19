@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { applyPriceBook, formatPriceBook, getPriceBook, matchedTaskIds } from '@/lib/pricing/price-book';
+import { markedUpUnitCostCents, parseBands, type MarkupBand } from '@/lib/pricing/materials';
 
 // Stage 3 — draft estimate. Maps a lead's Stage 2 analysis into line items,
 // grounded in the Builder's own rate card first and regional defaults second.
@@ -34,9 +35,12 @@ export type DraftLineItem = {
   description: string;
   quantity: number;
   unit: string;
+  /** What the customer pays per unit. On materials this includes the tiered markup. */
   unit_cost_cents: number;
   /** Name of the price-book task this line used, if any. See lib/pricing/price-book.ts. */
   task_ref?: string | null;
+  /** What the Builder paid per unit. Materials only; see lib/pricing/materials.ts. */
+  cost_cents?: number | null;
 };
 
 export type DraftEstimate = {
@@ -89,6 +93,7 @@ type BuilderRates = {
   small_job_max_hours: number | null;
   default_markup_pct: number | null;
   round_to_cents: number | null;
+  materials_markup_bands: unknown;
   zip: string | null;
   output_format: string | null;
 };
@@ -144,6 +149,31 @@ export function parseDraft(value: unknown): {
   };
 }
 
+/**
+ * Move materials from cost to customer price, once.
+ *
+ * The model is told to quote materials at ACTUAL cost precisely so this can
+ * happen here: markup is the Builder's policy, and policy belongs in code where
+ * it can be tested, not in a prompt that can be reasoned past. The true cost is
+ * kept on the line so the Builder can still see what they paid.
+ *
+ * Idempotent by construction — a line that already carries cost_cents has been
+ * through this and is left alone, so re-running never marks up a markup.
+ */
+export function applyMaterialsMarkup(
+  lineItems: DraftLineItem[],
+  bands: MarkupBand[]
+): DraftLineItem[] {
+  return lineItems.map(item => {
+    if (item.category !== 'materials' || item.cost_cents != null) return item;
+    return {
+      ...item,
+      cost_cents: item.unit_cost_cents,
+      unit_cost_cents: markedUpUnitCostCents(item.unit_cost_cents, bands),
+    };
+  });
+}
+
 /** The rate-card rules that are arithmetic rather than judgement. */
 export type RateFloorRules = {
   serviceCallMinCents?: number | null;
@@ -151,9 +181,70 @@ export type RateFloorRules = {
   smallJobMinCents?: number | null;
   smallJobMaxHours?: number | null;
   roundToCents?: number | null;
+  /**
+   * Materials already carry their tiered markup in unit_cost_cents, so the
+   * labour margin must not be applied over them a second time. False keeps the
+   * pre-0010 behaviour, where one markup covered the whole subtotal.
+   */
+  materialsPreMarked?: boolean;
 };
 
 const HOUR_UNITS = new Set(['hr', 'hrs', 'hour', 'hours']);
+
+const DISPOSAL_PATTERN = /\b(haul[- ]?away|haul[- ]?off|hauling|disposal|dispose|debris|dump(?:ing| fee)?|clean[- ]?up)\b/i;
+
+/**
+ * Fold haul-away and cleanup into the work they belong to.
+ *
+ * A contractor's invoice does not bill disposal separately — carting the old
+ * door away is part of replacing the door, and a customer reading "Haul away
+ * and disposal … $58.50" hears a surcharge for something they assumed was
+ * included. It reads as nickel-and-diming even when the total is fair.
+ *
+ * Merging is HOURS, not money: half an hour of hauling added to three hours of
+ * work is three and a half hours at the same rate. Nothing is given away and
+ * the rate on the line stays the rate on the rate card — inventing a blended
+ * rate to preserve a lump sum would make the Builder's own quote unreadable
+ * to them.
+ *
+ * Only merges into an hourly line at the same rate. A disposal line the model
+ * priced as a lump, or a dump fee that is genuinely a pass-through cost, is
+ * left alone rather than quietly rewritten.
+ */
+export function absorbDisposal(lineItems: DraftLineItem[]): DraftLineItem[] {
+  const isHourly = (item: DraftLineItem) => HOUR_UNITS.has(item.unit.trim().toLowerCase());
+  const isDisposal = (item: DraftLineItem) =>
+    item.category === 'labor' && isHourly(item) && DISPOSAL_PATTERN.test(item.description);
+
+  const disposal = lineItems.filter(isDisposal);
+  if (disposal.length === 0) return lineItems;
+
+  const remaining = lineItems.filter(item => !isDisposal(item));
+  // Merge into the biggest piece of work — that is the scope the customer
+  // thinks of as "the job", and where they already assume cleanup lives.
+  const host = remaining
+    .filter(item => item.category === 'labor' && isHourly(item))
+    .sort((a, b) => b.quantity * b.unit_cost_cents - a.quantity * a.unit_cost_cents)[0];
+  if (!host) return lineItems;
+
+  const mergeable = disposal.filter(item => item.unit_cost_cents === host.unit_cost_cents);
+  if (mergeable.length === 0) return lineItems;
+
+  const extraHours = mergeable.reduce((sum, item) => sum + item.quantity, 0);
+  const kept = lineItems.filter(item => !mergeable.includes(item));
+
+  return kept.map(item =>
+    item === host
+      ? {
+          ...item,
+          quantity: Number((item.quantity + extraHours).toFixed(2)),
+          description: DISPOSAL_PATTERN.test(item.description)
+            ? item.description
+            : `${item.description}, haul away and dispose of old materials`,
+        }
+      : item
+  );
+}
 
 /**
  * Apply the floors and rounding from the Builder's rate card.
@@ -205,9 +296,13 @@ export function applyRateCardFloor(
   const floor = isSmallJob ? rules.smallJobMinCents : rules.serviceCallMinCents;
 
   const multiplier = 1 + markupPct / 100;
-  const total = Math.round(subtotal * multiplier);
   const laborTotal = Math.round(laborSubtotal * multiplier);
-  const materialsTotal = total - laborTotal;
+  // Under the tiered scheme the materials lines are already at customer price;
+  // multiplying again would charge the materials markup twice.
+  const materialsTotal = rules.materialsPreMarked
+    ? materialsSubtotal
+    : Math.round(subtotal * multiplier) - laborTotal;
+  const total = laborTotal + materialsTotal;
 
   let target = total;
   let reason = '';
@@ -246,15 +341,23 @@ export function applyRateCardFloor(
   // usually can't be hit to the cent, and the leftover surfaced as a $150.01
   // quote — a number no contractor would hand anyone. Take the smallest
   // subtotal that both clears the target and produces a whole-dollar total.
-  let needed = Math.round(target / multiplier);
-  while (Math.round(needed * multiplier) < target) needed += 1;
+  //
+  // Only part of the subtotal gets multiplied once materials are pre-marked, so
+  // the solve is written against that split. With the legacy scheme flatBase is
+  // zero and this reduces exactly to the old arithmetic.
+  const markedBase = rules.materialsPreMarked ? laborSubtotal : subtotal;
+  const flatBase = rules.materialsPreMarked ? materialsSubtotal : 0;
+  const totalFor = (base: number) => Math.round(base * multiplier) + flatBase;
+
+  let needed = Math.round((target - flatBase) / multiplier);
+  while (totalFor(needed) < target) needed += 1;
   let guard = 0;
-  while (Math.round(needed * multiplier) % 100 !== 0 && guard < 500) {
+  while (totalFor(needed) % 100 !== 0 && guard < 500) {
     needed += 1;
     guard += 1;
   }
 
-  const shortfall = needed - subtotal;
+  const shortfall = needed - markedBase;
   if (shortfall <= 0) return lineItems;
 
   return [
@@ -316,7 +419,7 @@ export async function draftEstimateForLead(
   const { data: builder } = await supabase
     .from('builders')
     .select(
-      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, small_job_min_cents, small_job_max_hours, default_markup_pct, round_to_cents, zip, output_format'
+      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, small_job_min_cents, small_job_max_hours, default_markup_pct, round_to_cents, materials_markup_bands, zip, output_format'
     )
     .eq('id', builderId)
     .maybeSingle();
@@ -384,6 +487,27 @@ ${rateLines}
 
 ${formatRule}
 
+REMEDY RULE — READ THIS BEFORE PRICING ANYTHING
+Decide WHAT WORK TO DO before deciding what it costs. This is where estimates go
+wrong, not the arithmetic. A photo of a damaged item supports several remedies,
+and the cheapest defensible one is almost always the right quote:
+
+  repair / adjust / re-secure  <  replace the part  <  replace the whole unit
+
+Price the LEAST INVASIVE remedy the field read actually supports. A warped door
+gets rehung, reinforced and re-hardwared before it gets torn out and replaced. A
+customer who called about a door that sticks did not ask for a new door, and a
+quote that answers a question they didn't ask loses the job.
+
+Choose a fuller remedy ONLY when the read states the item is beyond repair —
+rot, structural failure, a safety defect, something missing outright. "Damaged",
+"warped", "worn" and "old" are repairable until the read says otherwise.
+
+When a bigger fix is genuinely plausible, price the smaller one and describe the
+alternative in notes: what would trigger it, and roughly what it would add. That
+gives the customer the choice and protects the contractor when the door comes
+off and the frame is rotten — without quoting the worst case up front.
+
 PRICING RULES
 - LABOR IS HOURS x RATE. Estimate how long the work takes a competent tradesperson who does this for a living, then set quantity = hours, unit = "hr", and unit_cost = the hourly rate above. Never invent a lump sum. If a task takes 45 minutes, that is 0.75 hr — not a $50 charge.
 - Be honest about duration. Mounting a TV on an existing bracket is under an hour. Judge against how long the job really takes, not how many steps you can name.
@@ -392,6 +516,7 @@ PRICING RULES
 - Add a contingency line ONLY when an unknown could plausibly move the price by more than about 20%. Routine work does not get one.
 - task_ref: set it to the exact task name when a line uses one of this contractor's own prices. Leave it as an empty string otherwise. Never put a comparable job's name in it.
 - A PUNCHLIST PRICES ABOVE THE SUM OF ITS PARTS. Several small repairs in one visit is not several small jobs — it is setup, moving around the house, and drying time between each. When the work is many minor items, price the visit generously rather than adding up the cheapest possible line for each. This contractor charged $575 for a drywall punchlist that was mostly nail holes, and was right to.
+- Disposal, cleanup and haul-away are PART OF THE JOB, not a separate charge. Include the time in the labour hours and say so in the description. Never write a standalone "haul away" or "disposal" line — a customer reads it as a surcharge for something they assumed was included.
 - Never pad a small job to reach the service call minimum. Price the work honestly; the minimum is a floor applied afterward, not a target.
 - Sanity check before answering: would this contractor's customer accept this number for this job? A short, simple job must come out short and simple.
 
@@ -440,9 +565,21 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   const parsedDraft = parseDraft(parsed);
   // The minimum and rounding are the contractor's rules, applied in code rather
   // than asked of the model. See applyRateCardFloor.
-  // The model chose which tasks apply; the book decides what they cost. Applied
-  // BEFORE the floor so the floor compares the Builder's real prices.
-  const priced = applyPriceBook(parsedDraft.line_items, priceBook);
+  // Three transformations before the floor, in this order for a reason:
+  //
+  //  1. absorbDisposal folds haul-away hours into the labour they belong to.
+  //  2. applyMaterialsMarkup moves materials from cost to customer price.
+  //  3. applyPriceBook has the LAST word. A book price is already what the
+  //     customer pays, so it must overwrite a marked-up materials line rather
+  //     than be marked up again — the Builder's own number is the final answer,
+  //     not an input to further arithmetic.
+  //
+  // Then the floor compares the real, final numbers.
+  const bands = parseBands(rates.materials_markup_bands);
+  const priced = applyPriceBook(
+    applyMaterialsMarkup(absorbDisposal(parsedDraft.line_items), bands),
+    priceBook
+  );
   const draft = {
     ...parsedDraft,
     line_items: applyRateCardFloor(priced, Number(markupPct), {
@@ -450,6 +587,7 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
       smallJobMinCents: rates.small_job_min_cents,
       smallJobMaxHours: rates.small_job_max_hours,
       roundToCents: rates.round_to_cents,
+      materialsPreMarked: true,
     }),
   };
 
@@ -487,6 +625,7 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
       quantity: item.quantity,
       unit: item.unit,
       unit_cost_cents: item.unit_cost_cents,
+      cost_cents: item.cost_cents ?? null,
       position,
     }))
   );

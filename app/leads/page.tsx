@@ -24,6 +24,10 @@ const STATUS_COLOR: Record<string, string> = {
   quoted: '#4A90D9', accepted: '#3DAE6B', declined: '#8899AA', needs_visit: '#D9A24A',
 };
 
+function photoCount(lead: LeadRow): number {
+  return lead.lead_photos?.length ?? 0;
+}
+
 function ago(iso: string): string {
   const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
   if (mins < 1) return 'just now';
@@ -121,29 +125,70 @@ export default async function LeadsPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {leads.map(lead => (
               <Link key={lead.id} href={`/leads/${lead.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
-                <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
-                    <span style={{ fontSize: 15, fontWeight: 600 }}>{lead.category || 'Uncategorized'}</span>
-                    <span style={{ fontSize: 11, color: C.faint }}>{ago(lead.created_at)}</span>
-                  </div>
-                  <div style={{ fontSize: 13, color: C.muted, marginBottom: 8 }}>
-                    {lead.clients?.name || lead.clients?.email || lead.clients?.phone || 'No contact'}
-                  </div>
-                  {lead.note && (
-                    <p style={{ fontSize: 12, color: C.muted, margin: '0 0 8px', lineHeight: 1.5,
-                      overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
-                      {lead.note}
-                    </p>
+                <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14,
+                  display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+                  {/* The photo is how a Builder recognises the job they took the
+                      call about — faster than reading any of the text. */}
+                  {photoCount(lead) > 0 && (
+                    <div style={{ position: 'relative', flex: 'none' }}>
+                      {lead.thumbUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={lead.thumbUrl}
+                          alt=""
+                          style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 8,
+                            border: `1px solid ${C.border}`, display: 'block', background: C.elev }}
+                        />
+                      ) : (
+                        <div style={{ width: 64, height: 64, borderRadius: 8, border: `1px solid ${C.border}`,
+                          background: C.elev, display: 'grid', placeItems: 'center', fontSize: 9, color: C.faint }}>
+                          photo
+                        </div>
+                      )}
+                      {photoCount(lead) > 1 && (
+                        <span style={{ position: 'absolute', right: -5, bottom: -5, background: C.elev,
+                          border: `1px solid ${C.border}`, borderRadius: 9, fontSize: 9, lineHeight: 1,
+                          padding: '3px 5px', color: C.muted }}>
+                          +{photoCount(lead) - 1}
+                        </span>
+                      )}
+                    </div>
                   )}
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span style={{ fontSize: 9, letterSpacing: 1, textTransform: 'uppercase', padding: '2px 7px',
-                      borderRadius: 3, border: `1px solid ${STATUS_COLOR[lead.status] || C.faint}`,
-                      color: STATUS_COLOR[lead.status] || C.faint }}>
-                      {lead.status.replace('_', ' ')}
-                    </span>
-                    <span style={{ fontSize: 11, color: C.faint }}>
-                      {lead.lead_photos?.length ?? 0} photo{(lead.lead_photos?.length ?? 0) === 1 ? '' : 's'}
-                    </span>
+
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6, gap: 8 }}>
+                      <span style={{ fontSize: 15, fontWeight: 600 }}>{lead.category || 'Uncategorized'}</span>
+                      <span style={{ fontSize: 11, color: C.faint, whiteSpace: 'nowrap' }}>{ago(lead.created_at)}</span>
+                    </div>
+                    <div style={{ fontSize: 13, color: C.muted, marginBottom: 8 }}>
+                      {lead.clients?.name || lead.clients?.email || lead.clients?.phone || 'No contact'}
+                    </div>
+                    {lead.note && (
+                      <p style={{ fontSize: 12, color: C.muted, margin: '0 0 8px', lineHeight: 1.5,
+                        overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                        {lead.note}
+                      </p>
+                    )}
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 9, letterSpacing: 1, textTransform: 'uppercase', padding: '2px 7px',
+                        borderRadius: 3, border: `1px solid ${STATUS_COLOR[lead.status] || C.faint}`,
+                        color: STATUS_COLOR[lead.status] || C.faint }}>
+                        {lead.status.replace('_', ' ')}
+                      </span>
+                      <span style={{ fontSize: 11, color: C.faint }}>
+                        {photoCount(lead)} photo{photoCount(lead) === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    {/* "Accepted" on its own is the least useful version of good
+                        news — who agreed, and when, is the next question. */}
+                    {lead.acceptance && (
+                      <div style={{ fontSize: 11, color: '#3DAE6B', marginTop: 7, lineHeight: 1.5 }}>
+                        Signed by {lead.acceptance.name || 'the customer'} ·{' '}
+                        {new Date(lead.acceptance.at).toLocaleString([], {
+                          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               </Link>
