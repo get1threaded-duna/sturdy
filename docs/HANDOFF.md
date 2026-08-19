@@ -58,7 +58,10 @@ Key routes: `/` (Builder estimate app) · `/login` (emailed code or link) ·
 Project ref `iufrjvftpgbpmqihfbsx`. Migrations live in `supabase/migrations/` and
 are **not** auto-applied.
 
-- Applied so far: `0001_identity` → `0006_builder_rates` (all live).
+- Applied so far: `0001_identity` → `0009_quote_acceptance` (all live).
+  **`0010_materials_markup` and `0011_price_book` are NOT yet applied** — see §6a.
+- `supabase/seed/` holds tenant data, not schema. It is deliberately outside
+  `migrations/`: `supabase db reset` must not invent one business's prices.
 - `0006_builder_rates` added the Builder rate card to `builders`
   (`standard_rate_cents`, `specialty_rate_cents`, `service_call_min_cents`,
   `default_markup_pct`, `round_to_cents`, `zip`, `output_format`) and `lead_id`
@@ -91,26 +94,39 @@ Phase 1 = Stages 1–5 (the money loop).
 |---|---|
 | 1 · Photo intake | **Done, two doors.** `/p/[builderSlug]` + `POST /api/intake` for homeowners (anonymous, rate limited), and `/leads/new` + `POST /api/leads` for the Builder (session-scoped, no limit) — most contractor work arrives by phone or referral and never touches a form. Both call `lib/leads/create.ts`, so the rows are identical and cannot drift. Builder inbox at `/leads`. |
 | 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
-| 3 · Draft estimate | **Done and verified against a real job** — see §6e. A Builder can override the site-visit gate per lead ("Draft anyway"); the gate stops the model volunteering a price, not the licensed human. Floors, rounding and markup are enforced in `applyRateCardFloor`, not asked of the model. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
+| 3 · Draft estimate | **Done, and grounded in the Builder's real prices** — see §6e and §6f. A Builder can override the site-visit gate per lead ("Draft anyway"); the gate stops the model volunteering a price, not the licensed human. Floors, rounding and markup are enforced in `applyRateCardFloor`, not asked of the model. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
 | 4 · Quote page | **Done.** Public `/p/[builderSlug]/j/[quoteSlug]`, no login, warm/light portal styling. Reads through `get_public_quote` (SECURITY DEFINER, migration `0008`) so the route holds no elevated credential; unknown/unsent/expired slugs are all a bare 404. `public_slug` is 16 CSPRNG bytes — the slug *is* the credential. Views are counted in `after()`. The Builder gate is `SendQuoteButton`: it confirms, then hands back a link to copy — Sturdy never messages a customer on a contractor's behalf. |
 | 5 · Acceptance | **Done, minus the deposit.** Typed-name signature + timestamp + IP, photo consent captured at acceptance (spec Stage 5/8), and an "ask for changes" path so a customer who wants something different doesn't just go silent. `accept_quote` (migration `0009`) locks the row with `FOR UPDATE`, so a double-tap accepts once and creates one job; it flips the lead to `accepted` and inserts the `jobs` row that Stages 6–10 hang off. The acceptance hash is computed **server-side** from the quote as the DB returns it — a browser-supplied hash would defeat the point of recording one. The Builder sees opened-count, signature, consent, and any change request on `/leads/[id]`. |
 | 5b · Stripe deposit | **Deliberately not built.** Needs Connect onboarding and a decision on how money is taken. Half-built payments are worse than none. |
 
 Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Builders.
 
+Not built, and needed before a real invoice can leave Sturdy: **there is no
+invoice anywhere in the schema** (`grep -rn invoice supabase/migrations/` returns
+nothing), and **no sales tax handling at all**. No Worries works MD, DC and VA —
+three jurisdictions — and two of the 40 invoices apply tax at 6.0% and 6.3%. An
+invoice that cannot add tax is not a finished invoice. Both are Stage 6/7.
+
 ## 6a. Open work, in priority order
 
-1. **Apply `0009_quote_acceptance.sql`** to production Supabase. Until it runs,
-   accepting a quote fails — the RPCs don't exist yet. `/leads/[id]` is written
-   to tolerate the pre-`0009` schema (the `change_request_note` read falls back),
-   so the page still renders in the meantime.
-2. **Stripe deposit** (Stage 5b) — blocked on a decision from the Builder about
-   Connect onboarding, not on code.
+1. **Apply migrations `0010` and `0011`, then run the price-book seed.**
+   `0010_materials_markup.sql` (tiered materials markup + `line_items.cost_cents`
+   + an updated `get_public_quote`) and `0011_price_book.sql` (`builder_tasks`).
+   Then `supabase/seed/price-book-no-worries.sql` **once** — it is tenant data,
+   not schema, and matches on `business_name`. Unlike `0009` there is no graceful
+   fallback for `0010`: without it, drafting breaks.
+2. **Redraft a real lead and check the number.** The whole pricing thread is
+   unverified against a live draft. Expect the Colleen shed door around
+   $150–$325, with replacement described in notes rather than priced.
+3. **Stripe deposit** (Stage 5b) — blocked on a decision from the Builder, not on
+   code. No longer hypothetical: 5 of 40 past invoices carry a prior payment, and
+   the Builder's own notes say *"50% deposit required before scheduling."*
+4. **Invoicing** (Stage 6/7) — see the note under §6 and the workflow in §6f.
 
 Everything through Stage 5 is on `main`. Rate card as of 2026-08-17: $85
-standard / $95 specialty / 30% markup / $25 rounding, with **two floors** —
-$145 service call, or $125 for jobs of 1 hr labour or less (`0007`). Materials
-are billed on top of whichever floor applies.
+standard / $95 specialty / 30% markup on **labour** / $25 rounding, with **two
+floors** — $145 service call, or $125 for jobs of 1 hr labour or less (`0007`).
+Materials carry their own bracketed markup (`0010`), not the labour margin.
 
 ## 6b. Hosts and domains
 
@@ -222,6 +238,80 @@ The rule of thumb this produced: **anything the Builder would call a policy —
 minimums, rounding, markup — belongs in `applyRateCardFloor`, not in the
 prompt.** The model decides how long work takes and what parts it needs. It
 does not decide what anything is worth.
+
+## 6f. The invoice corpus, and what it proved
+
+2026-08-18. The Builder exported 40 invoices (#747–#793, Jan 2025 → Mar 2026,
+$10,108.50) plus PDFs of ten, including #794–798 at current rates. This settled
+more design questions than every previous calibration round combined.
+
+**The CSV export is invoice-level only** — 22 columns, no line items, one row per
+invoice. Invoice Maker (the Builder's tool for two years, and the app that
+inspired Sturdy) does not export itemisation. **The PDFs are the line-item
+source**; a decoder for their subset-font text is worth rebuilding if more are
+imported — the text is glyph-encoded and needs the ToUnicode CMaps.
+
+What the corpus establishes:
+
+| | |
+|---|---|
+| Median invoice | **$227.50** |
+| Mean | $252.71 |
+| Range | $55 – $910 |
+| Under $100 | 4 of 40 |
+| Heart of the business | **$150 – $500** |
+
+Anything the estimator produces above $500 is an outlier needing justification,
+not a routine output. For scale: the AI once quoted a shed door at **$942.50** —
+more than the largest invoice this business has ever sent.
+
+**The Builder does not price by the hour.** Every line is `1 × [task price]`. The
+"(per hour)" suffix on some descriptions is a leftover label; quantity is always
+1. This came from mirroring self-set TaskRabbit rates on historically closed
+jobs, plus ChatGPT for gauging — so a task price book is not a new model for
+them, it is the one they already think in. That is why `builder_tasks` (`0011`)
+exists and why the estimator matches against it before falling back to
+hours × rate.
+
+**Their past prices are already AI-assisted.** They priced by describing jobs to
+ChatGPT and sending what they judged right. So the corpus records *AI suggestion
+→ human correction → customer paid*. The correction is the product: Sturdy is
+automating the filter, not the generation. Calibration target is therefore **what
+they SENT**, not what a model first proposes.
+
+**Two kinds of price, confirmed with the Builder directly:**
+
+* *Fixed* — travels between customers. Light fixture $75, gutter repair $125,
+  storage door rehang $150, door frame/jamb repair $325. The estimator copies
+  these and `applyPriceBook` enforces the copy in code.
+* *Comparable* — sized to one job, never copied. The $300 closet paint was sized
+  to that closet; painting scales with area.
+
+**The punchlist rule.** The $575 drywall job was mostly nail and anchor holes,
+priced *generously* **because** it was a punchlist — many small items in one
+visit means repeated setup, moving around a house, and drying time. A punchlist
+prices **above** the sum of its parts. No model guesses this; it is in the prompt
+and in that comparable's `scope_note` because the Builder said it.
+
+**The door ladder**, which is the sharpest calibration reference available:
+
+```
+$150   rehang, align, reinforce, hardware        (#798)
+$325   frame/jamb repair, PVC trim, materials    (#796)
+$400   full pre-hung replacement, 2 workers      (#787, 2025)
+```
+
+Also learned: **next invoice number is 799** (the sequence has gaps — 748, 749,
+752, 754, 763, 791, 792 — so an importer must not assume contiguity); several
+rows marked `Paid` still show `TotalDue` equal to `TotalAmount`, so trust
+`Status`, not `TotalDue`; and materials are billed as small consumables ($25–$40)
+or client-supplied, never as a large pass-through purchase. Whether the Builder
+is supplying materials is a per-job fact **a photo cannot reveal** — so the
+estimator must never invent materials the read cannot see.
+
+Still unconfirmed: whether the 2026 floor is really $125, given #753 was a
+complete job at **$65** and three more sit at $55–$67. Those are 2025 prices and
+rates have risen since, so the question stands rather than being decided.
 
 ## 7. Known issues / decisions in flight
 
