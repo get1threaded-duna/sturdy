@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { markedUpUnitCostCents, parseBands, type MarkupBand } from '@/lib/pricing/materials';
 
 // Stage 3 — draft estimate. Maps a lead's Stage 2 analysis into line items,
 // grounded in the Builder's own rate card first and regional defaults second.
@@ -33,7 +34,10 @@ export type DraftLineItem = {
   description: string;
   quantity: number;
   unit: string;
+  /** What the customer pays per unit. On materials this includes the tiered markup. */
   unit_cost_cents: number;
+  /** What the Builder paid per unit. Materials only; see lib/pricing/materials.ts. */
+  cost_cents?: number | null;
 };
 
 export type DraftEstimate = {
@@ -83,6 +87,7 @@ type BuilderRates = {
   small_job_max_hours: number | null;
   default_markup_pct: number | null;
   round_to_cents: number | null;
+  materials_markup_bands: unknown;
   zip: string | null;
   output_format: string | null;
 };
@@ -135,6 +140,31 @@ export function parseDraft(value: unknown): {
   };
 }
 
+/**
+ * Move materials from cost to customer price, once.
+ *
+ * The model is told to quote materials at ACTUAL cost precisely so this can
+ * happen here: markup is the Builder's policy, and policy belongs in code where
+ * it can be tested, not in a prompt that can be reasoned past. The true cost is
+ * kept on the line so the Builder can still see what they paid.
+ *
+ * Idempotent by construction — a line that already carries cost_cents has been
+ * through this and is left alone, so re-running never marks up a markup.
+ */
+export function applyMaterialsMarkup(
+  lineItems: DraftLineItem[],
+  bands: MarkupBand[]
+): DraftLineItem[] {
+  return lineItems.map(item => {
+    if (item.category !== 'materials' || item.cost_cents != null) return item;
+    return {
+      ...item,
+      cost_cents: item.unit_cost_cents,
+      unit_cost_cents: markedUpUnitCostCents(item.unit_cost_cents, bands),
+    };
+  });
+}
+
 /** The rate-card rules that are arithmetic rather than judgement. */
 export type RateFloorRules = {
   serviceCallMinCents?: number | null;
@@ -142,6 +172,12 @@ export type RateFloorRules = {
   smallJobMinCents?: number | null;
   smallJobMaxHours?: number | null;
   roundToCents?: number | null;
+  /**
+   * Materials already carry their tiered markup in unit_cost_cents, so the
+   * labour margin must not be applied over them a second time. False keeps the
+   * pre-0010 behaviour, where one markup covered the whole subtotal.
+   */
+  materialsPreMarked?: boolean;
 };
 
 const HOUR_UNITS = new Set(['hr', 'hrs', 'hour', 'hours']);
@@ -251,9 +287,13 @@ export function applyRateCardFloor(
   const floor = isSmallJob ? rules.smallJobMinCents : rules.serviceCallMinCents;
 
   const multiplier = 1 + markupPct / 100;
-  const total = Math.round(subtotal * multiplier);
   const laborTotal = Math.round(laborSubtotal * multiplier);
-  const materialsTotal = total - laborTotal;
+  // Under the tiered scheme the materials lines are already at customer price;
+  // multiplying again would charge the materials markup twice.
+  const materialsTotal = rules.materialsPreMarked
+    ? materialsSubtotal
+    : Math.round(subtotal * multiplier) - laborTotal;
+  const total = laborTotal + materialsTotal;
 
   let target = total;
   let reason = '';
@@ -292,15 +332,23 @@ export function applyRateCardFloor(
   // usually can't be hit to the cent, and the leftover surfaced as a $150.01
   // quote — a number no contractor would hand anyone. Take the smallest
   // subtotal that both clears the target and produces a whole-dollar total.
-  let needed = Math.round(target / multiplier);
-  while (Math.round(needed * multiplier) < target) needed += 1;
+  //
+  // Only part of the subtotal gets multiplied once materials are pre-marked, so
+  // the solve is written against that split. With the legacy scheme flatBase is
+  // zero and this reduces exactly to the old arithmetic.
+  const markedBase = rules.materialsPreMarked ? laborSubtotal : subtotal;
+  const flatBase = rules.materialsPreMarked ? materialsSubtotal : 0;
+  const totalFor = (base: number) => Math.round(base * multiplier) + flatBase;
+
+  let needed = Math.round((target - flatBase) / multiplier);
+  while (totalFor(needed) < target) needed += 1;
   let guard = 0;
-  while (Math.round(needed * multiplier) % 100 !== 0 && guard < 500) {
+  while (totalFor(needed) % 100 !== 0 && guard < 500) {
     needed += 1;
     guard += 1;
   }
 
-  const shortfall = needed - subtotal;
+  const shortfall = needed - markedBase;
   if (shortfall <= 0) return lineItems;
 
   return [
@@ -362,7 +410,7 @@ export async function draftEstimateForLead(
   const { data: builder } = await supabase
     .from('builders')
     .select(
-      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, small_job_min_cents, small_job_max_hours, default_markup_pct, round_to_cents, zip, output_format'
+      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, small_job_min_cents, small_job_max_hours, default_markup_pct, round_to_cents, materials_markup_bands, zip, output_format'
     )
     .eq('id', builderId)
     .maybeSingle();
@@ -501,16 +549,26 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   const parsedDraft = parseDraft(parsed);
   // The minimum and rounding are the contractor's rules, applied in code rather
   // than asked of the model. See applyRateCardFloor.
+  // Materials move to customer price BEFORE the floor, so the floor compares the
+  // real numbers and materials still sit outside the minimum.
+  const bands = parseBands(rates.materials_markup_bands);
   const draft = {
     ...parsedDraft,
-    // Disposal is folded in before the floor is applied, so its hours count
-    // toward the work rather than standing as a line the floor then tops up.
-    line_items: applyRateCardFloor(absorbDisposal(parsedDraft.line_items), Number(markupPct), {
-      serviceCallMinCents: rates.service_call_min_cents,
-      smallJobMinCents: rates.small_job_min_cents,
-      smallJobMaxHours: rates.small_job_max_hours,
-      roundToCents: rates.round_to_cents,
-    }),
+    // Two shape fixes before the floor, on disjoint parts of the estimate:
+    // absorbDisposal folds haul-away hours into the labour they belong to, and
+    // applyMaterialsMarkup moves materials from cost to customer price. Both run
+    // first so the floor compares the real, final numbers.
+    line_items: applyRateCardFloor(
+      applyMaterialsMarkup(absorbDisposal(parsedDraft.line_items), bands),
+      Number(markupPct),
+      {
+        serviceCallMinCents: rates.service_call_min_cents,
+        smallJobMinCents: rates.small_job_min_cents,
+        smallJobMaxHours: rates.small_job_max_hours,
+        roundToCents: rates.round_to_cents,
+        materialsPreMarked: true,
+      }
+    ),
   };
 
   // Persist: estimate header first, then line items. On line-item failure roll the
@@ -547,6 +605,7 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
       quantity: item.quantity,
       unit: item.unit,
       unit_cost_cents: item.unit_cost_cents,
+      cost_cents: item.cost_cents ?? null,
       position,
     }))
   );
