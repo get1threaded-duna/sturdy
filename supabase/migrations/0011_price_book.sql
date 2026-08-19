@@ -28,7 +28,12 @@
 -- RLS keys on builder_id via current_builder_id(), like every other table here.
 -- A price book is the most commercially sensitive thing a contractor owns.
 
-create table public.builder_tasks (
+-- Written to be RE-RUNNABLE. These are applied by hand in the Supabase SQL
+-- editor, and a run that fails partway (a dropped connection, a statement the
+-- editor split badly) leaves the table created and the policies missing. Plain
+-- `create table` then fails with 42P07 and there is no way forward except
+-- picking the file apart by hand. Every statement below is safe to run twice.
+create table if not exists public.builder_tasks (
   id           uuid primary key default gen_random_uuid(),
   builder_id   uuid not null references public.builders(id) on delete cascade,
 
@@ -63,24 +68,29 @@ create table public.builder_tasks (
   updated_at   timestamptz not null default now()
 );
 
-create index builder_tasks_builder_idx on public.builder_tasks (builder_id) where active;
+create index if not exists builder_tasks_builder_idx on public.builder_tasks (builder_id) where active;
 -- One entry per task name per builder: re-importing an invoice must update the
 -- price rather than stack a second row the estimator could pick either of.
-create unique index builder_tasks_name_idx
+create unique index if not exists builder_tasks_name_idx
   on public.builder_tasks (builder_id, lower(name));
 
 alter table public.builder_tasks enable row level security;
 
+drop policy if exists builder_tasks_select_own on public.builder_tasks;
 create policy builder_tasks_select_own on public.builder_tasks
   for select using (builder_id = public.current_builder_id());
+drop policy if exists builder_tasks_insert_own on public.builder_tasks;
 create policy builder_tasks_insert_own on public.builder_tasks
   for insert with check (builder_id = public.current_builder_id());
+drop policy if exists builder_tasks_update_own on public.builder_tasks;
 create policy builder_tasks_update_own on public.builder_tasks
   for update using (builder_id = public.current_builder_id())
           with check (builder_id = public.current_builder_id());
+drop policy if exists builder_tasks_delete_own on public.builder_tasks;
 create policy builder_tasks_delete_own on public.builder_tasks
   for delete using (builder_id = public.current_builder_id());
 
+drop trigger if exists builder_tasks_updated_at on public.builder_tasks;
 create trigger builder_tasks_updated_at
   before update on public.builder_tasks
   for each row execute function public.set_updated_at();
