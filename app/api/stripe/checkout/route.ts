@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getStripe } from '@/lib/stripe';
 import { PLANS, type PlanId } from '@/lib/plans';
 import { getCurrentBuilder } from '@/lib/subscription';
-import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 /**
  * Create a Stripe Checkout session for a paid plan. The Stripe customer is
@@ -31,8 +31,12 @@ export async function POST(request: NextRequest) {
     });
     customerId = customer.id;
 
-    const supabase = await createClient();
-    await supabase
+    // Service-role write: 0007 revokes stripe_customer_id UPDATE from the
+    // `authenticated` role, so the session client can no longer persist it here.
+    // builder.id came from the authenticated session (getCurrentBuilder), so the
+    // update stays scoped to this builder's own row.
+    const admin = createAdminClient();
+    await admin
       .from('builders')
       .update({ stripe_customer_id: customerId })
       .eq('id', builder.id);
