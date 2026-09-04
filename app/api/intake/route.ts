@@ -15,7 +15,9 @@ export const maxDuration = 60;
 const BUCKET = 'lead-photos';
 const MAX_PHOTOS = 8;
 const MAX_BYTES_PER_PHOTO = 3_000_000; // post-compression; generous headroom
-const RATE_LIMIT_PER_HOUR = 5;
+const RATE_LIMIT_PER_HOUR = 5;          // per returning contact
+const IP_LEAD_LIMIT_PER_HOUR = 5;       // per caller IP, per builder — defeats the unique-email bypass
+const BUILDER_LEAD_LIMIT_PER_HOUR = 30; // per builder, all contacts — hard ceiling on Claude spend
 
 const CATEGORY_MAX = 80;
 const NOTE_MAX = 2000;
@@ -27,6 +29,13 @@ const PHOTO_KINDS = new Set(['wide', 'close', 'context']);
 
 function clean(v: unknown, max: number): string {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+
+/** Caller IP from the proxy chain. First x-forwarded-for hop is the client on Vercel. */
+function clientIp(req: NextRequest): string | null {
+  const xff = req.headers.get('x-forwarded-for');
+  if (xff) return xff.split(',')[0].trim() || null;
+  return req.headers.get('x-real-ip');
 }
 
 /** Decode a base64 image data URL into bytes. Returns null if it isn't one. */
@@ -93,6 +102,38 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
   if (!builder) return NextResponse.json({ error: 'That link isn’t valid.' }, { status: 404 });
   const builderId = builder.id as string;
+  const since = new Date(Date.now() - 3600_000).toISOString();
+  const ip = clientIp(req);
+
+  // Abuse guards that run for EVERY request, before the client is resolved — so a
+  // unique email each time (which skips the per-contact cap below) can't create
+  // unbounded leads + Claude analyses. Both counts hit the service-role client.
+  if (ip) {
+    const { count: ipCount } = await supabase
+      .from('leads')
+      .select('id', { count: 'exact', head: true })
+      .eq('builder_id', builderId)
+      .eq('intake_ip', ip)
+      .gte('created_at', since);
+    if ((ipCount ?? 0) >= IP_LEAD_LIMIT_PER_HOUR) {
+      return NextResponse.json(
+        { error: 'You’ve sent several requests already — we’ll be in touch shortly.' },
+        { status: 429 }
+      );
+    }
+  }
+
+  const { count: builderCount } = await supabase
+    .from('leads')
+    .select('id', { count: 'exact', head: true })
+    .eq('builder_id', builderId)
+    .gte('created_at', since);
+  if ((builderCount ?? 0) >= BUILDER_LEAD_LIMIT_PER_HOUR) {
+    return NextResponse.json(
+      { error: 'We’re catching up on a lot of requests right now — please try again shortly.' },
+      { status: 429 }
+    );
+  }
 
   // Find an existing client for this Builder by whichever contact we were given.
   let clientId: string | null = null;
@@ -112,7 +153,6 @@ export async function POST(req: NextRequest) {
 
   // Abuse guard: cap leads per contact per hour (spec Stage 1 edge case).
   if (clientId) {
-    const since = new Date(Date.now() - 3600_000).toISOString();
     const { count } = await supabase
       .from('leads')
       .select('id', { count: 'exact', head: true })
@@ -140,7 +180,7 @@ export async function POST(req: NextRequest) {
   // Create the lead.
   const { data: lead, error: leadErr } = await supabase
     .from('leads')
-    .insert({ builder_id: builderId, client_id: clientId, category, note: note || null, status: 'new' })
+    .insert({ builder_id: builderId, client_id: clientId, category, note: note || null, status: 'new', intake_ip: ip })
     .select('id')
     .single();
   if (leadErr || !lead) {
