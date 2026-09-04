@@ -8,6 +8,15 @@ import { createAdminClient } from '@/lib/supabase/admin';
  * Stripe webhook. Runs with NO user session, so it resolves the Stripe customer
  * to a builder and writes billing state via the service-role client (bypassing
  * RLS). The raw request body is required for signature verification.
+ *
+ * Two correctness guards:
+ *  • Ordering — Stripe does not guarantee event order, so a stale
+ *    subscription.updated (active) can arrive AFTER subscription.deleted and
+ *    re-activate a canceled builder. We defend by re-fetching the live
+ *    subscription from Stripe and trusting its current status, not the event
+ *    payload. (checkout.session.completed already worked this way.)
+ *  • Idempotency — delivery is at-least-once and Stripe retries on non-2xx, so
+ *    we skip any event.id already recorded in public.stripe_events.
  */
 
 // Map Stripe's subscription.status to our builders.subscription_status enum.
@@ -28,8 +37,13 @@ function mapStatus(s: Stripe.Subscription.Status): string {
   }
 }
 
-async function applySubscription(subscription: Stripe.Subscription) {
-  const admin = createAdminClient();
+// Re-fetch the live subscription and reconcile the builder's plan from it. Taking
+// the current object (not the event payload) makes this safe under out-of-order
+// delivery: whatever event triggers it, the builder ends up matching reality.
+async function reconcileSubscription(subscriptionId: string) {
+  const stripe = getStripe();
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+
   const customerId =
     typeof subscription.customer === 'string'
       ? subscription.customer
@@ -42,10 +56,30 @@ async function applySubscription(subscription: Stripe.Subscription) {
   // A canceled/expired subscription drops the business back to free.
   const effectivePlan = status === 'canceled' ? 'free' : plan ?? 'free';
 
+  const admin = createAdminClient();
   await admin
     .from('builders')
     .update({ plan: effectivePlan, subscription_status: status })
     .eq('stripe_customer_id', customerId);
+}
+
+// Pull the subscription id out of the events we care about, or null to ignore.
+function subscriptionIdFor(event: Stripe.Event): string | null {
+  switch (event.type) {
+    case 'checkout.session.completed': {
+      const session = event.data.object as Stripe.Checkout.Session;
+      if (!session.subscription) return null;
+      return typeof session.subscription === 'string'
+        ? session.subscription
+        : session.subscription.id;
+    }
+    case 'customer.subscription.created':
+    case 'customer.subscription.updated':
+    case 'customer.subscription.deleted':
+      return (event.data.object as Stripe.Subscription).id;
+    default:
+      return null;
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -68,28 +102,32 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  switch (event.type) {
-    case 'checkout.session.completed': {
-      const session = event.data.object as Stripe.Checkout.Session;
-      if (session.subscription) {
-        const subId =
-          typeof session.subscription === 'string'
-            ? session.subscription
-            : session.subscription.id;
-        const subscription = await stripe.subscriptions.retrieve(subId);
-        await applySubscription(subscription);
-      }
-      break;
-    }
-    case 'customer.subscription.created':
-    case 'customer.subscription.updated':
-    case 'customer.subscription.deleted': {
-      await applySubscription(event.data.object as Stripe.Subscription);
-      break;
-    }
-    default:
-      // Unhandled event types are acknowledged so Stripe stops retrying.
-      break;
+  const admin = createAdminClient();
+
+  // Idempotency: if we've already recorded this event id, ack and stop.
+  const { data: seen } = await admin
+    .from('stripe_events')
+    .select('id')
+    .eq('id', event.id)
+    .maybeSingle();
+  if (seen) {
+    return NextResponse.json({ received: true, duplicate: true });
+  }
+
+  const subscriptionId = subscriptionIdFor(event);
+  if (subscriptionId) {
+    await reconcileSubscription(subscriptionId);
+  }
+
+  // Record AFTER successful processing, so an event that throws mid-way is
+  // retried by Stripe rather than marked done. reconcileSubscription is
+  // idempotent, so a reprocessed event is harmless. A failure to record is
+  // logged, not swallowed — the event still succeeded.
+  const { error: recordErr } = await admin
+    .from('stripe_events')
+    .insert({ id: event.id, type: event.type });
+  if (recordErr) {
+    console.error('stripe_events record failed for', event.id, recordErr.message);
   }
 
   return NextResponse.json({ received: true });
