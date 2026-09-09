@@ -67,6 +67,12 @@ export async function POST(req: NextRequest) {
   const name = clean(body.name, NAME_MAX);
   const email = clean(body.email, NAME_MAX).toLowerCase();
   const phone = clean(body.phone, 40);
+
+  // Never trust the body: a preference for a channel they gave no contact detail
+  // for is dropped rather than stored, so routing can't be steered into silence.
+  const rawPreferred = clean(body.preferredChannel, 10);
+  const preferredChannel =
+    (rawPreferred === 'sms' && phone) || (rawPreferred === 'email' && email) ? rawPreferred : null;
   const rawPhotos = Array.isArray(body.photos) ? (body.photos as IncomingPhoto[]) : [];
 
   if (!builderSlug) return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
@@ -148,7 +154,18 @@ export async function POST(req: NextRequest) {
       .or(contactFilters)
       .limit(1)
       .maybeSingle();
-    if (existing) clientId = existing.id as string;
+    if (existing) {
+      clientId = existing.id as string;
+      // A returning client who picks a channel is answering again — the newest
+      // answer wins. Never clear a stored preference with a null: they simply
+      // didn't restate it this time.
+      if (preferredChannel) {
+        await supabase
+          .from('clients')
+          .update({ preferred_channel: preferredChannel })
+          .eq('id', clientId);
+      }
+    }
   }
 
   // Abuse guard: cap leads per contact per hour (spec Stage 1 edge case).
@@ -168,7 +185,13 @@ export async function POST(req: NextRequest) {
   } else {
     const { data: created, error: clientErr } = await supabase
       .from('clients')
-      .insert({ builder_id: builderId, name: name || null, email: email || null, phone: phone || null })
+      .insert({
+        builder_id: builderId,
+        name: name || null,
+        email: email || null,
+        phone: phone || null,
+        preferred_channel: preferredChannel,
+      })
       .select('id')
       .single();
     if (clientErr || !created) {

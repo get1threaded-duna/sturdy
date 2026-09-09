@@ -35,6 +35,25 @@ Also:
 - Estimate read/write path goes through lib/estimates/store.ts. localStorage
   remains an offline draft cache only; Supabase is the source of truth.
 
+- 0010_followups.sql      Stage 9 follow-up ladder: `followups` table, the
+                          scheduling trigger on `jobs`, `claim_due_followups()`,
+                          and `builders.followup_settings` / `builders.review_url`.
+                          Scheduling is a DB trigger; sending is
+                          app/api/followups/dispatch (Vercel cron, see vercel.json).
+                          Rungs beyond the spec's three are documented in the
+                          migration header. NOT YET APPLIED to any Supabase project.
+                          BOTH channels ship: SMS (Twilio) and email (Resend).
+                          Routing order is (1) clients.preferred_channel, the
+                          homeowner's own pick at intake, (2) SMS, (3) email,
+                          (4) whatever contact exists so the attempt is recorded.
+                          Every step is capability-aware — a channel is only
+                          preferred when its provider is configured, so nothing
+                          requires SMS and no preference can route into silence.
+                          SMS as the default tiebreak REVERSES the
+                          sturdy-client-portal skill's build-conventions 'email
+                          first for follow-ups'; decided 2026-09-09, regenerate
+                          that skill reference so it matches.
+
 Portal data model landed (0005_portal.sql) — the clients/leads/quotes/jobs tables
 now exist. Still out of scope for Phase 0: the portal UI/flows themselves, invoicing,
 scheduling, Stripe Connect onboarding. Portal feature work is Phase 1 (spec §6).
