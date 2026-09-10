@@ -27,7 +27,7 @@ Create `.env.local` in the repo root — git-ignored, never commit it. Shape is 
 | `GROQ_API_KEY` | console.groq.com (Whisper transcription) |
 | `RESEND_API_KEY` | Resend → API Keys (Sending access). Without it lead notifications are simply off; intake still works |
 | `RESEND_FROM` | e.g. `Sturdy <noreply@getsturdy.app>` — must be on a domain verified in Resend |
-| `NEXT_PUBLIC_APP_URL` | `https://getsturdy.app`. Email links are built from it; a relative link is useless in an inbox |
+| `NEXT_PUBLIC_APP_URL` | `https://app.getsturdy.app` — the apex is the marketing Worker, see §6b. Email links are built from it; a relative link is useless in an inbox |
 | `STRIPE_*` | Stripe dashboard — only needed for billing/Stage 5 |
 
 Vercel holds its own copy under Project → Settings → Environment Variables.
@@ -130,26 +130,44 @@ Materials carry their own bracketed markup (`0010`), not the labour margin.
 
 ## 6b. Hosts and domains
 
-**Canonical host: `https://getsturdy.app`.** Decided 2026-08-13. Quote links go
-out by text and email, so the shortest, most trustworthy host wins; `app.` reads
-as internal tooling to a homeowner.
+**Canonical host: `https://app.getsturdy.app`.** Reverted 2026-09-10.
 
-- `getsturdy.app` → the Next.js app on Vercel. Nameservers are Cloudflare's, so
-  the apex A record lives in Cloudflare, **DNS only** (grey cloud).
-- `app.getsturdy.app` → 308 redirect to the apex, set in Vercel. Kept only so
-  older links survive.
-- A Cloudflare Worker (`sturdy1`) previously held the apex and shadowed Vercel —
-  Cloudflare answers before Vercel ever sees the request. If the apex starts
-  serving something that isn't the app, check the Worker's routes first.
-- `NEXT_PUBLIC_APP_URL` must match the canonical host; email links are built
-  from it.
+The apex belongs to the MARKETING SITE, which is a Cloudflare Worker
+(`sturdy1`). On 2026-08-13 the apex was repointed at Vercel on the reasoning
+that a quote link texted to a homeowner should carry the shortest, most
+trustworthy host — which was true, but the apex was already occupied. Both
+hostnames ended up serving the app and the marketing site had nowhere to live.
+Marketing owns the apex; the app takes the subdomain.
+
+- `getsturdy.app` → Cloudflare Worker `sturdy1` (marketing). Cloudflare answers
+  before Vercel ever sees the request, which is why the Worker silently wins any
+  fight over the apex. If the apex serves the wrong thing, check Worker routes
+  FIRST — DNS will look correct while the Worker overrides it.
+- `app.getsturdy.app` → the Next.js app on Vercel. It previously held a 308
+  redirect to the apex; that redirect must be removed before it can serve.
+- `NEXT_PUBLIC_APP_URL` must match the canonical host. Only `lib/notify.ts`
+  reads it (to build lead-notification links) — nothing else hardcodes a host.
+
+**Old quote links are the hazard in any host change.** Links already texted to
+customers point at `getsturdy.app/p/<builder>/j/<slug>`. Once the apex is the
+marketing Worker, those 404 unless the Worker forwards them. The Worker should
+redirect `/p/*` to `app.getsturdy.app/p/*` and keep doing so indefinitely: a
+quote link that dies in a customer's text thread is the worst failure this
+product has, and it fails silently — the Builder never learns the link broke.
 
 **One host matters for auth.** Supabase session cookies are scoped to the host
-that set them. Signing in on one host and browsing another means every
-server-rendered page (`/leads`, `/leads/[id]`, `/billing`) sees no session and
-bounces to `/login`, while `/` still renders because it is a Client Component.
-Supabase → Authentication → URL Configuration must list the canonical host as
-Site URL and `<host>/auth/callback` as a redirect URL.
+that set them, so changing the canonical host invalidates every existing
+session — expect to sign in again, and expect any Builder mid-session to be
+bounced to `/login`. Signing in on one host and browsing another means every
+server-rendered page (`/leads`, `/leads/[id]`, `/billing`) sees no session,
+while `/` still renders because it is a Client Component. That asymmetry is the
+tell. Supabase → Authentication → URL Configuration must list the canonical host
+as Site URL and `<host>/auth/callback` as a redirect URL.
+
+**Longer term** the split is worth removing: serve marketing from the Next app
+at `/`, move the Builder estimate tool off the root, and retire the Worker. One
+domain, one deploy, no shadowing. `claude/scroll-landing-page-concepts-acq40w`
+holds two unmerged landing-page concepts if that route is taken.
 
 ## 6c. Auth
 
