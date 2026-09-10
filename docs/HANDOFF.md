@@ -3,6 +3,81 @@
 Everything needed to continue this work from Claude Code CLI, another machine,
 claude.ai, Cursor, or a fresh session. Nothing here lives only in chat history.
 
+## 0. Resume here — live state, 2026-09-10
+
+Everything below this section is durable reference. THIS section is the
+short-lived "what was I in the middle of", and it is the only part that goes
+stale. Fix it or delete it when the work below is done.
+
+### In flight: moving the app off the apex
+
+The apex belongs to the marketing site (Cloudflare Worker `sturdy1`, reachable
+at `sturdy1.get1threaded.workers.dev`). It was displaced on 2026-08-13 when the
+apex was repointed at Vercel; both hostnames have been serving the app since.
+§6b has the full reasoning. Progress:
+
+- [x] `app.getsturdy.app` added to the Vercel project → Production
+- [x] Verified `app.getsturdy.app/leads` serves the app; magic-link login lands
+      on `/leads`
+- [ ] `NEXT_PUBLIC_APP_URL` → `https://app.getsturdy.app` (Production AND
+      Preview), then REDEPLOY. It currently reads `http://getsturdy.app` —
+      note the scheme; `lib/notify.ts` uses the value verbatim, so `http://`
+      ships into lead-notification emails as-is.
+- [ ] Supabase → Authentication → URL Configuration → **Site URL**. The
+      Redirect URLs list already covers `https://app.getsturdy.app/**`; Site URL
+      is the separate single-value field and was still unchecked.
+- [ ] Cloudflare Redirect Rule to protect live quote links (below)
+- [ ] Remove `getsturdy.app` from the Vercel project
+- [ ] Cloudflare → Workers & Pages → `sturdy1` → Domains → Add Custom Domain →
+      `getsturdy.app`. Confirmed empty as of 2026-09-10, so the Worker has no
+      claim on the apex yet. A Worker ROUTE will not work here — routes only
+      fire on proxied hostnames and the apex is currently DNS-only (grey cloud).
+
+The redirect rule, which can be created at any time (it is a no-op until the
+Worker owns the apex). Rules → Redirect Rules → Create:
+
+    expression:  (http.host eq "getsturdy.app" and starts_with(http.request.uri.path, "/p/"))
+    target:      concat("https://app.getsturdy.app", http.request.uri)
+    status:      302
+    preserve query string: OFF   -- http.request.uri already carries it
+
+Dynamic Redirects run before Workers, so this needs no Worker code and survives
+any redeploy of the marketing site. 302 not 301: a permanent redirect gets
+cached in browsers and is painful to undo if marketing later moves into the
+Next app at `/`.
+
+Expect to sign in again after the swap — Supabase cookies are host-scoped.
+If `/leads` bounces to `/login` while `/` still renders, that is the tell:
+`/` is a Client Component and never checks the session.
+
+### In flight: two migrations and a seed
+
+Production is running merged code that expects `0010`. Order matters:
+
+1. `supabase/migrations/0010_materials_markup.sql` — reported applied
+2. `supabase/migrations/0011_price_book.sql` — PARTIALLY applied. A first run
+   returned 42P07, which means the table exists but the policies and trigger
+   probably do not. Re-run the version on `claude/idempotent-price-book-migration`
+   (PR #46); it is safe to run twice.
+3. Verify: `select policyname from pg_policies where tablename = 'builder_tasks';`
+   must return **4 rows**. Zero means seeding would insert rows RLS then hides
+   from the Builder's own session — a working-looking app with an invisible
+   price book, and the estimator silently back to guessing.
+4. `supabase/seed/price-book-no-worries.sql` — run once.
+
+### The one thing that is unverified
+
+**Redraft the Colleen shed door lead.** Every pricing change of 2026-08-18
+rests on one untested claim: that a job the estimator once priced at $942.50
+now comes out at **$150–$325**, with replacement described in notes rather than
+priced. If it comes back near $900 the price book is not being consulted, and
+the draft itself is the evidence needed to find out why.
+
+### Open PRs
+
+- **#45** — this document
+- **#46** — idempotent `0009`–`0011`
+
 ## 1. Get the code
 
 ```bash
@@ -27,7 +102,7 @@ Create `.env.local` in the repo root — git-ignored, never commit it. Shape is 
 | `GROQ_API_KEY` | console.groq.com (Whisper transcription) |
 | `RESEND_API_KEY` | Resend → API Keys (Sending access). Without it lead notifications are simply off; intake still works |
 | `RESEND_FROM` | e.g. `Sturdy <noreply@getsturdy.app>` — must be on a domain verified in Resend |
-| `NEXT_PUBLIC_APP_URL` | `https://getsturdy.app`. Email links are built from it; a relative link is useless in an inbox |
+| `NEXT_PUBLIC_APP_URL` | `https://app.getsturdy.app` — the apex is the marketing Worker, see §6b. Email links are built from it; a relative link is useless in an inbox |
 | `STRIPE_*` | Stripe dashboard — only needed for billing/Stage 5 |
 
 Vercel holds its own copy under Project → Settings → Environment Variables.
@@ -58,7 +133,10 @@ Key routes: `/` (Builder estimate app) · `/login` (emailed code or link) ·
 Project ref `iufrjvftpgbpmqihfbsx`. Migrations live in `supabase/migrations/` and
 are **not** auto-applied.
 
-- Applied so far: `0001_identity` → `0006_builder_rates` (all live).
+- Applied so far: `0001_identity` → `0009_quote_acceptance` (all live).
+  **`0010_materials_markup` and `0011_price_book` are NOT yet applied** — see §6a.
+- `supabase/seed/` holds tenant data, not schema. It is deliberately outside
+  `migrations/`: `supabase db reset` must not invent one business's prices.
 - `0006_builder_rates` added the Builder rate card to `builders`
   (`standard_rate_cents`, `specialty_rate_cents`, `service_call_min_cents`,
   `default_markup_pct`, `round_to_cents`, `zip`, `output_format`) and `lead_id`
@@ -91,49 +169,80 @@ Phase 1 = Stages 1–5 (the money loop).
 |---|---|
 | 1 · Photo intake | **Done, two doors.** `/p/[builderSlug]` + `POST /api/intake` for homeowners (anonymous, rate limited), and `/leads/new` + `POST /api/leads` for the Builder (session-scoped, no limit) — most contractor work arrives by phone or referral and never touches a form. Both call `lib/leads/create.ts`, so the rows are identical and cannot drift. Builder inbox at `/leads`. |
 | 2 · AI analysis | **Done.** Intake schedules Claude vision after responding; the authenticated lead detail can retry. Results persist to `ai_analyses` (summary, structured_json, **confidence**, model version). Confidence below 0.65 or a model-recommended visit → `needs_visit`; no pricing is generated. `/leads/[id]` renders observations, likely scope, unknowns, safety flags, and next step. |
-| 3 · Draft estimate | **Done and verified against a real job** — see §6e. A Builder can override the site-visit gate per lead ("Draft anyway"); the gate stops the model volunteering a price, not the licensed human. Floors, rounding and markup are enforced in `applyRateCardFloor`, not asked of the model. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
+| 3 · Draft estimate | **Done, and grounded in the Builder's real prices** — see §6e and §6f. A Builder can override the site-visit gate per lead ("Draft anyway"); the gate stops the model volunteering a price, not the licensed human. Floors, rounding and markup are enforced in `applyRateCardFloor`, not asked of the model. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
 | 4 · Quote page | **Done.** Public `/p/[builderSlug]/j/[quoteSlug]`, no login, warm/light portal styling. Reads through `get_public_quote` (SECURITY DEFINER, migration `0008`) so the route holds no elevated credential; unknown/unsent/expired slugs are all a bare 404. `public_slug` is 16 CSPRNG bytes — the slug *is* the credential. Views are counted in `after()`. The Builder gate is `SendQuoteButton`: it confirms, then hands back a link to copy — Sturdy never messages a customer on a contractor's behalf. |
 | 5 · Acceptance | **Done, minus the deposit.** Typed-name signature + timestamp + IP, photo consent captured at acceptance (spec Stage 5/8), and an "ask for changes" path so a customer who wants something different doesn't just go silent. `accept_quote` (migration `0009`) locks the row with `FOR UPDATE`, so a double-tap accepts once and creates one job; it flips the lead to `accepted` and inserts the `jobs` row that Stages 6–10 hang off. The acceptance hash is computed **server-side** from the quote as the DB returns it — a browser-supplied hash would defeat the point of recording one. The Builder sees opened-count, signature, consent, and any change request on `/leads/[id]`. |
 | 5b · Stripe deposit | **Deliberately not built.** Needs Connect onboarding and a decision on how money is taken. Half-built payments are worse than none. |
 
 Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Builders.
 
+Not built, and needed before a real invoice can leave Sturdy: **there is no
+invoice anywhere in the schema** (`grep -rn invoice supabase/migrations/` returns
+nothing), and **no sales tax handling at all**. No Worries works MD, DC and VA —
+three jurisdictions — and two of the 40 invoices apply tax at 6.0% and 6.3%. An
+invoice that cannot add tax is not a finished invoice. Both are Stage 6/7.
+
 ## 6a. Open work, in priority order
 
-1. **Apply `0009_quote_acceptance.sql`** to production Supabase. Until it runs,
-   accepting a quote fails — the RPCs don't exist yet. `/leads/[id]` is written
-   to tolerate the pre-`0009` schema (the `change_request_note` read falls back),
-   so the page still renders in the meantime.
-2. **Stripe deposit** (Stage 5b) — blocked on a decision from the Builder about
-   Connect onboarding, not on code.
+1. **Apply migrations `0010` and `0011`, then run the price-book seed.**
+   `0010_materials_markup.sql` (tiered materials markup + `line_items.cost_cents`
+   + an updated `get_public_quote`) and `0011_price_book.sql` (`builder_tasks`).
+   Then `supabase/seed/price-book-no-worries.sql` **once** — it is tenant data,
+   not schema, and matches on `business_name`. Unlike `0009` there is no graceful
+   fallback for `0010`: without it, drafting breaks.
+2. **Redraft a real lead and check the number.** The whole pricing thread is
+   unverified against a live draft. Expect the Colleen shed door around
+   $150–$325, with replacement described in notes rather than priced.
+3. **Stripe deposit** (Stage 5b) — blocked on a decision from the Builder, not on
+   code. No longer hypothetical: 5 of 40 past invoices carry a prior payment, and
+   the Builder's own notes say *"50% deposit required before scheduling."*
+4. **Invoicing** (Stage 6/7) — see the note under §6 and the workflow in §6f.
 
 Everything through Stage 5 is on `main`. Rate card as of 2026-08-17: $85
-standard / $95 specialty / 30% markup / $25 rounding, with **two floors** —
-$145 service call, or $125 for jobs of 1 hr labour or less (`0007`). Materials
-are billed on top of whichever floor applies.
+standard / $95 specialty / 30% markup on **labour** / $25 rounding, with **two
+floors** — $145 service call, or $125 for jobs of 1 hr labour or less (`0007`).
+Materials carry their own bracketed markup (`0010`), not the labour margin.
 
 ## 6b. Hosts and domains
 
-**Canonical host: `https://getsturdy.app`.** Decided 2026-08-13. Quote links go
-out by text and email, so the shortest, most trustworthy host wins; `app.` reads
-as internal tooling to a homeowner.
+**Canonical host: `https://app.getsturdy.app`.** Reverted 2026-09-10.
 
-- `getsturdy.app` → the Next.js app on Vercel. Nameservers are Cloudflare's, so
-  the apex A record lives in Cloudflare, **DNS only** (grey cloud).
-- `app.getsturdy.app` → 308 redirect to the apex, set in Vercel. Kept only so
-  older links survive.
-- A Cloudflare Worker (`sturdy1`) previously held the apex and shadowed Vercel —
-  Cloudflare answers before Vercel ever sees the request. If the apex starts
-  serving something that isn't the app, check the Worker's routes first.
-- `NEXT_PUBLIC_APP_URL` must match the canonical host; email links are built
-  from it.
+The apex belongs to the MARKETING SITE, which is a Cloudflare Worker
+(`sturdy1`). On 2026-08-13 the apex was repointed at Vercel on the reasoning
+that a quote link texted to a homeowner should carry the shortest, most
+trustworthy host — which was true, but the apex was already occupied. Both
+hostnames ended up serving the app and the marketing site had nowhere to live.
+Marketing owns the apex; the app takes the subdomain.
+
+- `getsturdy.app` → Cloudflare Worker `sturdy1` (marketing). Cloudflare answers
+  before Vercel ever sees the request, which is why the Worker silently wins any
+  fight over the apex. If the apex serves the wrong thing, check Worker routes
+  FIRST — DNS will look correct while the Worker overrides it.
+- `app.getsturdy.app` → the Next.js app on Vercel. It previously held a 308
+  redirect to the apex; that redirect must be removed before it can serve.
+- `NEXT_PUBLIC_APP_URL` must match the canonical host. Only `lib/notify.ts`
+  reads it (to build lead-notification links) — nothing else hardcodes a host.
+
+**Old quote links are the hazard in any host change.** Links already texted to
+customers point at `getsturdy.app/p/<builder>/j/<slug>`. Once the apex is the
+marketing Worker, those 404 unless the Worker forwards them. The Worker should
+redirect `/p/*` to `app.getsturdy.app/p/*` and keep doing so indefinitely: a
+quote link that dies in a customer's text thread is the worst failure this
+product has, and it fails silently — the Builder never learns the link broke.
 
 **One host matters for auth.** Supabase session cookies are scoped to the host
-that set them. Signing in on one host and browsing another means every
-server-rendered page (`/leads`, `/leads/[id]`, `/billing`) sees no session and
-bounces to `/login`, while `/` still renders because it is a Client Component.
-Supabase → Authentication → URL Configuration must list the canonical host as
-Site URL and `<host>/auth/callback` as a redirect URL.
+that set them, so changing the canonical host invalidates every existing
+session — expect to sign in again, and expect any Builder mid-session to be
+bounced to `/login`. Signing in on one host and browsing another means every
+server-rendered page (`/leads`, `/leads/[id]`, `/billing`) sees no session,
+while `/` still renders because it is a Client Component. That asymmetry is the
+tell. Supabase → Authentication → URL Configuration must list the canonical host
+as Site URL and `<host>/auth/callback` as a redirect URL.
+
+**Longer term** the split is worth removing: serve marketing from the Next app
+at `/`, move the Builder estimate tool off the root, and retire the Worker. One
+domain, one deploy, no shadowing. `claude/scroll-landing-page-concepts-acq40w`
+holds two unmerged landing-page concepts if that route is taken.
 
 ## 6c. Auth
 
@@ -222,6 +331,80 @@ The rule of thumb this produced: **anything the Builder would call a policy —
 minimums, rounding, markup — belongs in `applyRateCardFloor`, not in the
 prompt.** The model decides how long work takes and what parts it needs. It
 does not decide what anything is worth.
+
+## 6f. The invoice corpus, and what it proved
+
+2026-08-18. The Builder exported 40 invoices (#747–#793, Jan 2025 → Mar 2026,
+$10,108.50) plus PDFs of ten, including #794–798 at current rates. This settled
+more design questions than every previous calibration round combined.
+
+**The CSV export is invoice-level only** — 22 columns, no line items, one row per
+invoice. Invoice Maker (the Builder's tool for two years, and the app that
+inspired Sturdy) does not export itemisation. **The PDFs are the line-item
+source**; a decoder for their subset-font text is worth rebuilding if more are
+imported — the text is glyph-encoded and needs the ToUnicode CMaps.
+
+What the corpus establishes:
+
+| | |
+|---|---|
+| Median invoice | **$227.50** |
+| Mean | $252.71 |
+| Range | $55 – $910 |
+| Under $100 | 4 of 40 |
+| Heart of the business | **$150 – $500** |
+
+Anything the estimator produces above $500 is an outlier needing justification,
+not a routine output. For scale: the AI once quoted a shed door at **$942.50** —
+more than the largest invoice this business has ever sent.
+
+**The Builder does not price by the hour.** Every line is `1 × [task price]`. The
+"(per hour)" suffix on some descriptions is a leftover label; quantity is always
+1. This came from mirroring self-set TaskRabbit rates on historically closed
+jobs, plus ChatGPT for gauging — so a task price book is not a new model for
+them, it is the one they already think in. That is why `builder_tasks` (`0011`)
+exists and why the estimator matches against it before falling back to
+hours × rate.
+
+**Their past prices are already AI-assisted.** They priced by describing jobs to
+ChatGPT and sending what they judged right. So the corpus records *AI suggestion
+→ human correction → customer paid*. The correction is the product: Sturdy is
+automating the filter, not the generation. Calibration target is therefore **what
+they SENT**, not what a model first proposes.
+
+**Two kinds of price, confirmed with the Builder directly:**
+
+* *Fixed* — travels between customers. Light fixture $75, gutter repair $125,
+  storage door rehang $150, door frame/jamb repair $325. The estimator copies
+  these and `applyPriceBook` enforces the copy in code.
+* *Comparable* — sized to one job, never copied. The $300 closet paint was sized
+  to that closet; painting scales with area.
+
+**The punchlist rule.** The $575 drywall job was mostly nail and anchor holes,
+priced *generously* **because** it was a punchlist — many small items in one
+visit means repeated setup, moving around a house, and drying time. A punchlist
+prices **above** the sum of its parts. No model guesses this; it is in the prompt
+and in that comparable's `scope_note` because the Builder said it.
+
+**The door ladder**, which is the sharpest calibration reference available:
+
+```
+$150   rehang, align, reinforce, hardware        (#798)
+$325   frame/jamb repair, PVC trim, materials    (#796)
+$400   full pre-hung replacement, 2 workers      (#787, 2025)
+```
+
+Also learned: **next invoice number is 799** (the sequence has gaps — 748, 749,
+752, 754, 763, 791, 792 — so an importer must not assume contiguity); several
+rows marked `Paid` still show `TotalDue` equal to `TotalAmount`, so trust
+`Status`, not `TotalDue`; and materials are billed as small consumables ($25–$40)
+or client-supplied, never as a large pass-through purchase. Whether the Builder
+is supplying materials is a per-job fact **a photo cannot reveal** — so the
+estimator must never invent materials the read cannot see.
+
+Still unconfirmed: whether the 2026 floor is really $125, given #753 was a
+complete job at **$65** and three more sit at $55–$67. Those are 2025 prices and
+rates have risen since, so the question stands rather than being decided.
 
 ## 7. Known issues / decisions in flight
 
