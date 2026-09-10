@@ -14,8 +14,8 @@ describe('parseDraft', () => {
       project_summary: 'Clear main drain line and reseal cleanout.',
       notes: 'Assumes accessible cleanout.',
       line_items: [
-        { category: 'labor', description: 'Drain clearing', quantity: 2, unit: 'hr', unit_cost_cents: 9500 },
-        { category: 'materials', description: 'Wax ring', quantity: 1, unit: 'ea', unit_cost_cents: 1299 },
+        { category: 'labor', description: 'Drain clearing', quantity: 2, unit: 'hr', unit_cost_cents: 9500, task_ref: null },
+        { category: 'materials', description: 'Wax ring', quantity: 1, unit: 'ea', unit_cost_cents: 1299, task_ref: null },
       ],
     });
   });
@@ -32,9 +32,9 @@ describe('parseDraft', () => {
     });
 
     expect(result.line_items).toEqual([
-      { category: 'labor', description: 'Negative qty', quantity: 0, unit: 'hr', unit_cost_cents: 0 },
+      { category: 'labor', description: 'Negative qty', quantity: 0, unit: 'hr', unit_cost_cents: 0, task_ref: null },
       // unknown category falls back to labor; empty unit falls back to 'job'
-      { category: 'labor', description: 'Unknown category', quantity: 1, unit: 'job', unit_cost_cents: 1000 },
+      { category: 'labor', description: 'Unknown category', quantity: 1, unit: 'job', unit_cost_cents: 1000, task_ref: null },
     ]);
   });
 

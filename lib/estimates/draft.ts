@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { applyPriceBook, formatPriceBook, getPriceBook, matchedTaskIds } from '@/lib/pricing/price-book';
 import { markedUpUnitCostCents, parseBands, type MarkupBand } from '@/lib/pricing/materials';
 
 // Stage 3 — draft estimate. Maps a lead's Stage 2 analysis into line items,
@@ -36,6 +37,8 @@ export type DraftLineItem = {
   unit: string;
   /** What the customer pays per unit. On materials this includes the tiered markup. */
   unit_cost_cents: number;
+  /** Name of the price-book task this line used, if any. See lib/pricing/price-book.ts. */
+  task_ref?: string | null;
   /** What the Builder paid per unit. Materials only; see lib/pricing/materials.ts. */
   cost_cents?: number | null;
 };
@@ -64,7 +67,7 @@ export const DRAFT_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['category', 'description', 'quantity', 'unit', 'unit_cost'],
+        required: ['category', 'description', 'quantity', 'unit', 'unit_cost', 'task_ref'],
         properties: {
           category: { type: 'string', enum: ['labor', 'materials'] },
           description: { type: 'string' },
@@ -73,6 +76,9 @@ export const DRAFT_SCHEMA = {
           // Dollars — models handle dollar amounts far more reliably than cents.
           // Converted to integer cents below, at the persistence boundary.
           unit_cost: { type: 'number' },
+          // Name of the price-book task, when the line uses one. The price is
+          // then set from the book in code, not from what the model wrote here.
+          task_ref: { type: 'string' },
         },
       },
     },
@@ -129,6 +135,9 @@ export function parseDraft(value: unknown): {
       quantity,
       unit: (typeof it.unit === 'string' && it.unit.trim()) || 'job',
       unit_cost_cents: Math.round(unitCost * 100),
+      task_ref: typeof it.task_ref === 'string' && it.task_ref.trim()
+        ? it.task_ref.trim().slice(0, 200)
+        : null,
     });
   }
   if (line_items.length === 0) throw new Error('Claude returned no usable line items.');
@@ -416,6 +425,9 @@ export async function draftEstimateForLead(
     .maybeSingle();
   const rates = (builder ?? {}) as Partial<BuilderRates>;
 
+  const priceBook = await getPriceBook(builderId);
+  const priceBookBlock = formatPriceBook(priceBook);
+
   const markupPct = rates.default_markup_pct ?? FALLBACK_MARKUP_PCT;
   const standardRate = rates.standard_rate_cents ?? FALLBACK_STANDARD_RATE_CENTS;
 
@@ -468,7 +480,9 @@ Unknowns to confirm on site: ${list('unknowns')}
 Safety concerns: ${list('safety_concerns')}
 Read confidence: ${analysis.confidence ?? 'unknown'}
 
-THIS CONTRACTOR'S RATES — quote using THESE, not generic averages:
+${priceBookBlock ? `${priceBookBlock}
+
+` : ''}THIS CONTRACTOR'S RATES — for work the price book above does not cover:
 ${rateLines}
 
 ${formatRule}
@@ -500,6 +514,8 @@ PRICING RULES
 - Quote materials at actual cost. Do NOT pre-apply markup or margin — the contractor applies ${markupPct}% themselves afterward. Adding it here would double-count.
 - Price only work the field read supports. Do not invent scope you cannot see.
 - Add a contingency line ONLY when an unknown could plausibly move the price by more than about 20%. Routine work does not get one.
+- task_ref: set it to the exact task name when a line uses one of this contractor's own prices. Leave it as an empty string otherwise. Never put a comparable job's name in it.
+- A PUNCHLIST PRICES ABOVE THE SUM OF ITS PARTS. Several small repairs in one visit is not several small jobs — it is setup, moving around the house, and drying time between each. When the work is many minor items, price the visit generously rather than adding up the cheapest possible line for each. This contractor charged $575 for a drywall punchlist that was mostly nail holes, and was right to.
 - Disposal, cleanup and haul-away are PART OF THE JOB, not a separate charge. Include the time in the labour hours and say so in the description. Never write a standalone "haul away" or "disposal" line — a customer reads it as a surcharge for something they assumed was included.
 - Never pad a small job to reach the service call minimum. Price the work honestly; the minimum is a floor applied afterward, not a target.
 - Sanity check before answering: would this contractor's customer accept this number for this job? A short, simple job must come out short and simple.
@@ -549,26 +565,30 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   const parsedDraft = parseDraft(parsed);
   // The minimum and rounding are the contractor's rules, applied in code rather
   // than asked of the model. See applyRateCardFloor.
-  // Materials move to customer price BEFORE the floor, so the floor compares the
-  // real numbers and materials still sit outside the minimum.
+  // Three transformations before the floor, in this order for a reason:
+  //
+  //  1. absorbDisposal folds haul-away hours into the labour they belong to.
+  //  2. applyMaterialsMarkup moves materials from cost to customer price.
+  //  3. applyPriceBook has the LAST word. A book price is already what the
+  //     customer pays, so it must overwrite a marked-up materials line rather
+  //     than be marked up again — the Builder's own number is the final answer,
+  //     not an input to further arithmetic.
+  //
+  // Then the floor compares the real, final numbers.
   const bands = parseBands(rates.materials_markup_bands);
+  const priced = applyPriceBook(
+    applyMaterialsMarkup(absorbDisposal(parsedDraft.line_items), bands),
+    priceBook
+  );
   const draft = {
     ...parsedDraft,
-    // Two shape fixes before the floor, on disjoint parts of the estimate:
-    // absorbDisposal folds haul-away hours into the labour they belong to, and
-    // applyMaterialsMarkup moves materials from cost to customer price. Both run
-    // first so the floor compares the real, final numbers.
-    line_items: applyRateCardFloor(
-      applyMaterialsMarkup(absorbDisposal(parsedDraft.line_items), bands),
-      Number(markupPct),
-      {
-        serviceCallMinCents: rates.service_call_min_cents,
-        smallJobMinCents: rates.small_job_min_cents,
-        smallJobMaxHours: rates.small_job_max_hours,
-        roundToCents: rates.round_to_cents,
-        materialsPreMarked: true,
-      }
-    ),
+    line_items: applyRateCardFloor(priced, Number(markupPct), {
+      serviceCallMinCents: rates.service_call_min_cents,
+      smallJobMinCents: rates.small_job_min_cents,
+      smallJobMaxHours: rates.small_job_max_hours,
+      roundToCents: rates.round_to_cents,
+      materialsPreMarked: true,
+    }),
   };
 
   // Persist: estimate header first, then line items. On line-item failure roll the
@@ -619,6 +639,21 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
     .update({ status: 'estimated' })
     .eq('id', leadId)
     .eq('builder_id', builderId);
+
+  // Which prices are actually earning their place in the book. Never allowed to
+  // fail a draft — the estimate is the work, the tally is bookkeeping.
+  const usedIds = matchedTaskIds(draft.line_items, priceBook);
+  if (usedIds.length > 0) {
+    try {
+      await supabase
+        .from('builder_tasks')
+        .update({ last_used_at: new Date().toISOString() })
+        .in('id', usedIds)
+        .eq('builder_id', builderId);
+    } catch (error) {
+      console.error('price-book usage update failed:', error);
+    }
+  }
 
   const subtotal_cents = draft.line_items.reduce(
     (sum, item) => sum + Math.round(item.quantity * item.unit_cost_cents),
