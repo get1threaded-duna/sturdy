@@ -15,7 +15,7 @@
 -- from quoting.
 
 alter table public.builders
-  add column materials_markup_bands jsonb not null default
+  add column if not exists materials_markup_bands jsonb not null default
     '[{"upToCents": 10000, "pct": 15},
       {"upToCents": 50000, "pct": 12},
       {"upToCents": null,  "pct": 10}]'::jsonb;
@@ -36,7 +36,7 @@ comment on column public.builders.default_markup_pct is
 -- hash-pinned to a signed acceptance, and repricing a signed contract is
 -- exactly what that hash exists to prevent.
 alter table public.line_items
-  add column cost_cents integer;
+  add column if not exists cost_cents integer;
 
 comment on column public.line_items.cost_cents is
   'True cost before markup, for materials priced under the tiered scheme. NULL on labour and on pre-0010 estimates, which are totalled the legacy way.';

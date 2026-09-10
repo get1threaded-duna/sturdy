@@ -20,7 +20,7 @@
 -- awkward ask after the job when the Builder wants to post before/afters.
 
 alter table public.quotes
-  add column change_request_note text;
+  add column if not exists change_request_note text;
 
 comment on column public.quotes.change_request_note is
   'Set when a client asks for changes instead of accepting. Spec Stage 5: a customer who wants something different should be able to say so rather than ghosting.';
