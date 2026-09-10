@@ -3,6 +3,81 @@
 Everything needed to continue this work from Claude Code CLI, another machine,
 claude.ai, Cursor, or a fresh session. Nothing here lives only in chat history.
 
+## 0. Resume here — live state, 2026-09-10
+
+Everything below this section is durable reference. THIS section is the
+short-lived "what was I in the middle of", and it is the only part that goes
+stale. Fix it or delete it when the work below is done.
+
+### In flight: moving the app off the apex
+
+The apex belongs to the marketing site (Cloudflare Worker `sturdy1`, reachable
+at `sturdy1.get1threaded.workers.dev`). It was displaced on 2026-08-13 when the
+apex was repointed at Vercel; both hostnames have been serving the app since.
+§6b has the full reasoning. Progress:
+
+- [x] `app.getsturdy.app` added to the Vercel project → Production
+- [x] Verified `app.getsturdy.app/leads` serves the app; magic-link login lands
+      on `/leads`
+- [ ] `NEXT_PUBLIC_APP_URL` → `https://app.getsturdy.app` (Production AND
+      Preview), then REDEPLOY. It currently reads `http://getsturdy.app` —
+      note the scheme; `lib/notify.ts` uses the value verbatim, so `http://`
+      ships into lead-notification emails as-is.
+- [ ] Supabase → Authentication → URL Configuration → **Site URL**. The
+      Redirect URLs list already covers `https://app.getsturdy.app/**`; Site URL
+      is the separate single-value field and was still unchecked.
+- [ ] Cloudflare Redirect Rule to protect live quote links (below)
+- [ ] Remove `getsturdy.app` from the Vercel project
+- [ ] Cloudflare → Workers & Pages → `sturdy1` → Domains → Add Custom Domain →
+      `getsturdy.app`. Confirmed empty as of 2026-09-10, so the Worker has no
+      claim on the apex yet. A Worker ROUTE will not work here — routes only
+      fire on proxied hostnames and the apex is currently DNS-only (grey cloud).
+
+The redirect rule, which can be created at any time (it is a no-op until the
+Worker owns the apex). Rules → Redirect Rules → Create:
+
+    expression:  (http.host eq "getsturdy.app" and starts_with(http.request.uri.path, "/p/"))
+    target:      concat("https://app.getsturdy.app", http.request.uri)
+    status:      302
+    preserve query string: OFF   -- http.request.uri already carries it
+
+Dynamic Redirects run before Workers, so this needs no Worker code and survives
+any redeploy of the marketing site. 302 not 301: a permanent redirect gets
+cached in browsers and is painful to undo if marketing later moves into the
+Next app at `/`.
+
+Expect to sign in again after the swap — Supabase cookies are host-scoped.
+If `/leads` bounces to `/login` while `/` still renders, that is the tell:
+`/` is a Client Component and never checks the session.
+
+### In flight: two migrations and a seed
+
+Production is running merged code that expects `0010`. Order matters:
+
+1. `supabase/migrations/0010_materials_markup.sql` — reported applied
+2. `supabase/migrations/0011_price_book.sql` — PARTIALLY applied. A first run
+   returned 42P07, which means the table exists but the policies and trigger
+   probably do not. Re-run the version on `claude/idempotent-price-book-migration`
+   (PR #46); it is safe to run twice.
+3. Verify: `select policyname from pg_policies where tablename = 'builder_tasks';`
+   must return **4 rows**. Zero means seeding would insert rows RLS then hides
+   from the Builder's own session — a working-looking app with an invisible
+   price book, and the estimator silently back to guessing.
+4. `supabase/seed/price-book-no-worries.sql` — run once.
+
+### The one thing that is unverified
+
+**Redraft the Colleen shed door lead.** Every pricing change of 2026-08-18
+rests on one untested claim: that a job the estimator once priced at $942.50
+now comes out at **$150–$325**, with replacement described in notes rather than
+priced. If it comes back near $900 the price book is not being consulted, and
+the draft itself is the evidence needed to find out why.
+
+### Open PRs
+
+- **#45** — this document
+- **#46** — idempotent `0009`–`0011`
+
 ## 1. Get the code
 
 ```bash
