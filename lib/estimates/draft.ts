@@ -42,6 +42,12 @@ export type DraftLineItem = {
   task_ref?: string | null;
   /** What the Builder paid per unit. Materials only; see lib/pricing/materials.ts. */
   cost_cents?: number | null;
+  /**
+   * unit_cost_cents is the FINAL customer price — the labour margin does not
+   * apply. True for price-book lines and for floor/rounding adjustments. See
+   * migration 0012 and lib/pricing/total.ts.
+   */
+  at_customer_price?: boolean;
 };
 
 export type DraftEstimate = {
@@ -106,7 +112,7 @@ const dollars = (cents: number) => (cents / 100).toFixed(2);
 // number of cents. Quotes are therefore lifted to the next whole DOLLAR, which
 // can sit up to $1 above the increment. Treat that band as on-increment, or
 // each press of Draft again would round up again and climb forever.
-const ROUNDING_TOLERANCE_CENTS = 100;
+
 
 /** Parse and clamp the model's output. Never trust it straight into the DB. */
 export function parseDraft(value: unknown): {
@@ -177,11 +183,12 @@ export function applyMaterialsMarkup(
 
 /** The rate-card rules that are arithmetic rather than judgement. */
 export type RateFloorRules = {
-  serviceCallMinCents?: number | null;
-  /** Floor for jobs at or under smallJobMaxHours of labour. */
-  smallJobMinCents?: number | null;
-  smallJobMaxHours?: number | null;
-  roundToCents?: number | null;
+  /**
+   * One minimum for rolling a truck, applied to hourly labour only. The
+   * small-job second floor and the $25 booking increment are gone: both were
+   * compensating for hourly pricing, and the Builder's invoices price by task.
+   */
+  jobMinCents?: number | null;
   /**
    * Materials already carry their tiered markup in unit_cost_cents, so the
    * labour margin must not be applied over them a second time. False keeps the
@@ -190,7 +197,7 @@ export type RateFloorRules = {
   materialsPreMarked?: boolean;
 };
 
-const HOUR_UNITS = new Set(['hr', 'hrs', 'hour', 'hours']);
+import { HOUR_UNITS } from '@/lib/pricing/units';
 
 const DISPOSAL_PATTERN = /\b(haul[- ]?away|haul[- ]?off|hauling|disposal|dispose|debris|dump(?:ing| fee)?|clean[- ]?up)\b/i;
 
@@ -248,23 +255,31 @@ export function absorbDisposal(lineItems: DraftLineItem[]): DraftLineItem[] {
 }
 
 /**
- * Apply the floors and rounding from the Builder's rate card.
+ * Apply the Builder's job minimum.
  *
- * These were previously only described to the model, which is the wrong place
- * for them: a prompt can be reasoned past, and a real draft came back at $97
- * against a $145 minimum. A contractor's floor is arithmetic.
+ * It was previously only described to the model, which is the wrong place for
+ * it: a prompt can be reasoned past, and a real draft came back at $97 against
+ * a $145 minimum. A contractor's floor is arithmetic.
  *
- * Three rules, in order:
+ * WHAT THIS USED TO DO, and why most of it is gone. It carried two floors
+ * (service-call and small-job), rounding to a $25 booking increment, and a
+ * search that solved the markup backwards for a whole-dollar total. Invoice
+ * #798 is four task lines — $575, $125, $175, $175 — totalling their plain
+ * sum: $1,050. No increment, no adjustment line, nothing to round. The
+ * machinery was compensating for hourly pricing, and hourly is now the
+ * fallback rather than the default.
  *
- *  1. WHICH FLOOR. A single minimum prices small work wrong — $145 is right for
- *     rolling a truck to a real job, not for hanging one TV on a bracket that
- *     is already in the wall. Labour at or under smallJobMaxHours gets the
- *     small-job floor instead.
- *  2. MATERIALS SIT OUTSIDE THE FLOOR. Parts are billed at cost on top of
- *     whichever minimum applies. A minimum covers a tradesperson's time; using
- *     cable clips to help reach it charges twice for the same trip.
- *  3. ROUNDING, applied last, to the grand total, and only ever upward —
- *     rounding a quote down gives away margin.
+ * Two rules remain:
+ *
+ *  1. ONE JOB MINIMUM, and it applies ONLY to hourly-priced labour. A book
+ *     price is what the Builder charges for that task; lifting an $85 handle
+ *     install to a $145 minimum would override his own price, which is the
+ *     error this whole effort exists to stop. The minimum protects against the
+ *     model guessing low on work it had to price from scratch — a book task
+ *     needs no such protection.
+ *  2. MATERIALS SIT OUTSIDE IT. Parts are billed on top of the minimum. A
+ *     minimum covers a tradesperson's time; using cable clips to help reach it
+ *     charges twice for the same trip.
  *
  * The shortfall is one visible line rather than inflated hours somewhere else:
  * the Builder should see exactly why the total moved.
@@ -283,82 +298,60 @@ export function applyRateCardFloor(
     .reduce((sum, item) => sum + valueOf(item), 0);
   const laborSubtotal = subtotal - materialsSubtotal;
 
-  // Only genuinely hourly lines count toward the threshold. The adjustment line
-  // this function adds is priced per job, so re-running is a no-op.
-  const laborHours = lineItems
-    .filter(item => item.category === 'labor' && HOUR_UNITS.has(item.unit.trim().toLowerCase()))
-    .reduce((sum, item) => sum + item.quantity, 0);
-
-  const isSmallJob =
-    rules.smallJobMinCents != null &&
-    rules.smallJobMaxHours != null &&
-    laborHours > 0 &&
-    laborHours <= rules.smallJobMaxHours;
-  const floor = isSmallJob ? rules.smallJobMinCents : rules.serviceCallMinCents;
-
   const multiplier = 1 + markupPct / 100;
-  const laborTotal = Math.round(laborSubtotal * multiplier);
+  // Labour splits two ways. Hourly lines are cost and get the margin; a line
+  // priced from the Builder's book is already what a customer paid for that
+  // work, so it is added as it stands. Marking it up is how $175 became $203.
+  const markedLabor = lineItems
+    .filter(item => item.category !== 'materials' && !item.at_customer_price)
+    .reduce((sum, item) => sum + valueOf(item), 0);
+  const fixedLabor = lineItems
+    .filter(item => item.category !== 'materials' && item.at_customer_price)
+    .reduce((sum, item) => sum + valueOf(item), 0);
+
+  const laborTotal = Math.round(markedLabor * multiplier) + fixedLabor;
   // Under the tiered scheme the materials lines are already at customer price;
   // multiplying again would charge the materials markup twice.
   const materialsTotal = rules.materialsPreMarked
     ? materialsSubtotal
-    : Math.round(subtotal * multiplier) - laborTotal;
+    : Math.round(subtotal * multiplier) - Math.round(laborSubtotal * multiplier);
   const total = laborTotal + materialsTotal;
+
+  // WHETHER the minimum engages turns on hourly work; WHAT it measures is the
+  // whole labour total.
+  //
+  // It engages only when some labour was priced from scratch. A quote built
+  // entirely from the book is already at the Builder's own prices — lifting an
+  // $85 handle install to a $145 minimum would be this code overruling him,
+  // which is the failure the price book exists to prevent.
+  //
+  // Once engaged it measures labour including book tasks and any adjustment
+  // already added. Measuring only the hourly part would double-count on a mixed
+  // quote ($85 task + $27 of hours billed as $145 + $85) and, because the
+  // adjustment line is itself a final price, would never see its own work —
+  // every redraft would staple on another minimum.
+  const floor = rules.jobMinCents;
 
   let target = total;
   let reason = '';
-  if (floor && laborTotal < floor) {
+  if (floor && markedLabor > 0 && laborTotal < floor) {
     target = floor + materialsTotal;
-    reason = isSmallJob
-      ? `Small job minimum ($${dollars(floor)}) — under ${rules.smallJobMaxHours} hr of labour`
-      : `Service call minimum ($${dollars(floor)})`;
+    reason = `Job minimum ($${dollars(floor)})`;
   }
 
-  // Rounding applies only to honestly-priced work. A floor is already a
-  // deliberate round number the Builder chose; rounding on top of it adjusts
-  // the price twice and overshoots what they said they charge — $125 + $13 of
-  // clips became $175 against a $25 increment.
-  const roundTo = reason ? null : rules.roundToCents;
-  if (roundTo && roundTo > 0) {
-    // Absorb the cent or two the markup arithmetic can leave behind. Without
-    // this, a total of $150.01 counts as "past $150" and rounds up to $175 — so
-    // every press of Draft again would climb another increment.
-    const overshoot = target % roundTo;
-    if (overshoot > 0 && overshoot <= ROUNDING_TOLERANCE_CENTS) {
-      target -= overshoot;
-    } else if (overshoot > 0) {
-      target = Math.ceil(target / roundTo) * roundTo;
-      if (!reason) reason = 'Rounded to the nearest booking increment';
-    }
-  }
   if (target <= total) return lineItems;
 
-  // Work backwards through the markup so the adjustment lands the TOTAL on the
-  // target rather than the subtotal. Dividing and rounding once lands a cent
-  // short — $149.99 against a $145 floor — so solve for the smallest subtotal
-  // whose marked-up total actually clears the target. With an awkward markup
-  // the exact cent may be unreachable; never landing under it is what matters.
-  // Land on a whole dollar. Solving the markup backwards for an exact target
-  // usually can't be hit to the cent, and the leftover surfaced as a $150.01
-  // quote — a number no contractor would hand anyone. Take the smallest
-  // subtotal that both clears the target and produces a whole-dollar total.
+  // The adjustment is the difference, full stop — it is computed FROM the total,
+  // so it must not then be fed back through the markup that produced the total.
   //
-  // Only part of the subtotal gets multiplied once materials are pre-marked, so
-  // the solve is written against that split. With the legacy scheme flatBase is
-  // zero and this reduces exactly to the old arithmetic.
-  const markedBase = rules.materialsPreMarked ? laborSubtotal : subtotal;
-  const flatBase = rules.materialsPreMarked ? materialsSubtotal : 0;
-  const totalFor = (base: number) => Math.round(base * multiplier) + flatBase;
-
-  let needed = Math.round((target - flatBase) / multiplier);
-  while (totalFor(needed) < target) needed += 1;
-  let guard = 0;
-  while (totalFor(needed) % 100 !== 0 && guard < 500) {
-    needed += 1;
-    guard += 1;
-  }
-
-  const shortfall = needed - markedBase;
+  // This used to solve the markup backwards for a subtotal whose marked-up value
+  // cleared the target, then climb until that value landed on a whole dollar.
+  // Both steps overshoot: a $195 labour total rounding toward a $25 increment
+  // targeted $200, and the whole-dollar hunt walked past it to $203.00 — with
+  // the line still labelled "Rounded to the nearest booking increment" on a
+  // total that was not on an increment. Flagging the line as already-at-customer
+  // -price makes the total land exactly on target and deletes the search.
+  const shortfall = target - total;
   if (shortfall <= 0) return lineItems;
 
   return [
@@ -369,6 +362,7 @@ export function applyRateCardFloor(
       quantity: 1,
       unit: 'job',
       unit_cost_cents: shortfall,
+      at_customer_price: true,
     },
   ];
 }
@@ -440,14 +434,7 @@ export async function draftEstimateForLead(
       ? `- Specialty/licensed labor rate: $${dollars(rates.specialty_rate_cents)}/hr (electrical, HVAC diagnosis, finish carpentry, anything needing a licensed hand)`
       : '',
     rates.service_call_min_cents
-      ? `- Service call minimum: $${dollars(rates.service_call_min_cents)}${
-          rates.small_job_min_cents && rates.small_job_max_hours
-            ? `, or $${dollars(rates.small_job_min_cents)} for jobs of ${rates.small_job_max_hours} hr labour or less`
-            : ''
-        }. These are FLOORS, applied automatically after you answer, and they cover labour only — materials are billed on top. Price the work honestly and do NOT pad toward them; padding produces a total above the minimum, which is worse than a short honest quote.`
-      : '',
-    rates.round_to_cents
-      ? `- Round each line total to the nearest $${dollars(rates.round_to_cents)}.`
+      ? `- Job minimum: $${dollars(rates.service_call_min_cents)}. This is a FLOOR on hourly work, applied automatically after you answer, and it covers labour only — materials are billed on top. It does NOT apply to price-book tasks, which are already this contractor's price. Price the work honestly and do NOT pad toward it; padding produces a total above the minimum, which is worse than a short honest quote.`
       : '',
     rates.zip ? `- Market: ZIP ${rates.zip}. Price for THIS regional market, not national averages.` : '',
   ]
@@ -510,9 +497,23 @@ gives the customer the choice and protects the contractor when the door comes
 off and the frame is rotten — without quoting the worst case up front.
 
 PRICING RULES
-- LABOR IS HOURS x RATE. Estimate how long the work takes a competent tradesperson who does this for a living, then set quantity = hours, unit = "hr", and unit_cost = the hourly rate above. Never invent a lump sum. If a task takes 45 minutes, that is 0.75 hr — not a $50 charge.
-- Be honest about duration. Mounting a TV on an existing bracket is under an hour. Judge against how long the job really takes, not how many steps you can name.
-- Quote materials at actual cost. Do NOT pre-apply markup or margin — the contractor applies ${markupPct}% themselves afterward. Adding it here would double-count.
+- PRICE BY TASK FIRST. This contractor's invoices are lists of named tasks at
+  fixed prices, one line each, and the total is their plain sum. Invoice #798
+  reads: drywall repairs $575, gutter repair $125, storage door $175, door prep
+  and paint $175, total $1,050. There is no hourly rate anywhere on it. When the
+  work matches a task in the price book above, that task IS the line: set
+  task_ref, quantity 1, unit "job".
+- COVER THE WHOLE JOB. This is the single most common failure. One job often
+  needs SEVERAL tasks — the shed door on #798 was a rehang AND a prep-and-paint,
+  two lines, $350 together. Before you answer, re-read the field read and ask
+  which tasks it supports that you have not listed. Missing a task the work
+  plainly needs costs the contractor more than any mispriced line.
+- HOURS ARE THE FALLBACK, not the default. Use them only for work no task in the
+  book covers. Then set quantity = hours, unit = "hr", unit_cost = the hourly
+  rate above, and be honest about duration: 45 minutes is 0.75 hr, and mounting
+  a TV on an existing bracket is under an hour. If the book is empty, everything
+  is hourly and that is expected.
+- Quote materials at actual cost. Do NOT pre-apply markup or margin — the contractor applies ${markupPct}% themselves afterward. Adding it here would double-count. Most jobs need no materials line at all: small consumables are already inside the task price.
 - Price only work the field read supports. Do not invent scope you cannot see.
 - Add a contingency line ONLY when an unknown could plausibly move the price by more than about 20%. Routine work does not get one.
 - task_ref: set it to the exact task name when a line uses one of this contractor's own prices. Leave it as an empty string otherwise. Never put a comparable job's name in it.
@@ -564,16 +565,17 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
     throw new Error('Sturdy could not read the estimate it generated. Try again.');
   }
   const parsedDraft = parseDraft(parsed);
-  // The minimum and rounding are the contractor's rules, applied in code rather
-  // than asked of the model. See applyRateCardFloor.
+  // The job minimum is the contractor's rule, applied in code rather than asked
+  // of the model. See applyRateCardFloor.
+  //
   // Three transformations before the floor, in this order for a reason:
   //
   //  1. absorbDisposal folds haul-away hours into the labour they belong to.
   //  2. applyMaterialsMarkup moves materials from cost to customer price.
-  //  3. applyPriceBook has the LAST word. A book price is already what the
-  //     customer pays, so it must overwrite a marked-up materials line rather
-  //     than be marked up again — the Builder's own number is the final answer,
-  //     not an input to further arithmetic.
+  //  3. applyPriceBook has the LAST word and always wins. A book price is what
+  //     the customer pays, so it overwrites whatever came before it — including
+  //     a marked-up materials line — and is never an input to further
+  //     arithmetic.
   //
   // Then the floor compares the real, final numbers.
   const bands = parseBands(rates.materials_markup_bands);
@@ -584,10 +586,11 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   const draft = {
     ...parsedDraft,
     line_items: applyRateCardFloor(priced, Number(markupPct), {
-      serviceCallMinCents: rates.service_call_min_cents,
-      smallJobMinCents: rates.small_job_min_cents,
-      smallJobMaxHours: rates.small_job_max_hours,
-      roundToCents: rates.round_to_cents,
+      // service_call_min_cents is the one job minimum now. small_job_min_cents,
+      // small_job_max_hours and round_to_cents stay on the rate card (forward-
+      // only migrations, and the settings UI still writes them) but no longer
+      // shape a price — the task model made both rules unnecessary.
+      jobMinCents: rates.service_call_min_cents,
       materialsPreMarked: true,
     }),
   };
@@ -627,6 +630,8 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
       unit: item.unit,
       unit_cost_cents: item.unit_cost_cents,
       cost_cents: item.cost_cents ?? null,
+      at_customer_price: item.at_customer_price === true,
+      task_ref: item.task_ref ?? null,
       position,
     }))
   );

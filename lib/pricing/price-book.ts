@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isHourlyUnit } from '@/lib/pricing/units';
 
 /**
  * The Builder's own prices, as the estimator's first source of truth.
@@ -100,18 +101,44 @@ ${lines.join('\n')}`
   return blocks.join('\n\n');
 }
 
+type PricedLine = {
+  description: string;
+  quantity: number;
+  unit_cost_cents: number;
+  unit: string;
+  task_ref?: string | null;
+  at_customer_price?: boolean;
+};
+
 /**
- * Force every matched line onto the Builder's price.
+ * Put every matched line on the Builder's own price — or on the clock, if the
+ * clock comes out higher.
  *
- * The model picks the task; the code sets the price. Without this the model
- * "uses" a $150 task and writes $165 because the job looked slightly bigger —
- * which is precisely the drift the price book exists to stop. Matching is by
- * name, case-insensitively, and only against fixed-price entries.
+ * The model picks the task; the code decides what it costs. Without that split
+ * the model "uses" a $150 task and writes $165 because the job looked slightly
+ * bigger, which is exactly the drift the price book exists to stop.
  *
- * Quantity is left alone: three light fixtures at $75 is a real quantity, and
- * the Builder's invoices do bill that way.
+ * THE PER-JOB PRICE IS FINAL, NOT A COST BASIS. It came off an invoice a
+ * customer paid, so the Builder's margin is already inside it. Applying the
+ * labour margin on top charges that margin twice — a $150 door billed at $195,
+ * then rounded to $203. The line is flagged `at_customer_price` so the shared
+ * total (lib/pricing/total.ts) adds it rather than multiplying it.
+ *
+ * THE BOOK ALWAYS WINS. There is no comparison against what the hours would
+ * have billed. An earlier version ran one — keep the task price unless the
+ * clock came out higher — and it was wrong on the evidence. Invoice #798 bills
+ * four tasks at $575, $125, $175 and $175 and totals their plain sum; there is
+ * no rate on it, no hours, and nothing for a duration estimate to beat. Hours
+ * are how this estimator arrives at a number when it has nothing better. A
+ * price the Builder has already been paid is something better.
+ *
+ * QUANTITY MEANS TWO DIFFERENT THINGS and that distinction survives. On an
+ * hourly line it is a duration: "4" is four hours of one job, and multiplying
+ * a per-job price by it would bill one door at 4 x $175. Those lines collapse
+ * to a single job at the book price. On a count-based line it is a count, and
+ * three fixtures really are three times the book price.
  */
-export function applyPriceBook<T extends { description: string; unit_cost_cents: number; unit: string; task_ref?: string | null }>(
+export function applyPriceBook<T extends PricedLine>(
   lineItems: T[],
   tasks: BuilderTask[]
 ): T[] {
@@ -124,9 +151,16 @@ export function applyPriceBook<T extends { description: string; unit_cost_cents:
     const ref = item.task_ref?.trim().toLowerCase();
     if (!ref) return item;
     const task = fixed.get(ref);
-    if (!task) return item; // a task_ref the book doesn't have is not a price
-    if (item.unit_cost_cents === task.price_cents) return item;
-    return { ...item, unit_cost_cents: task.price_cents, unit: task.unit };
+    if (!task) return { ...item, task_ref: null }; // not in the book, so not a price
+
+    return {
+      ...item,
+      // Hours were only ever a route to a number; the book has a better one.
+      quantity: isHourlyUnit(item.unit) ? 1 : item.quantity > 0 ? item.quantity : 1,
+      unit_cost_cents: task.price_cents,
+      unit: task.unit,
+      at_customer_price: true,
+    };
   });
 }
 

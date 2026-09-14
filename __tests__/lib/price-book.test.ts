@@ -25,8 +25,26 @@ const task = (over: Partial<BuilderTask> = {}): BuilderTask => ({
   ...over,
 });
 
-const line = (over: Partial<{ description: string; unit_cost_cents: number; unit: string; task_ref: string | null }> = {}) => ({
+const MARKUP = 30;
+
+const line = (
+  over: Partial<{
+    description: string;
+    quantity: number;
+    unit_cost_cents: number;
+    unit: string;
+    task_ref: string | null;
+  }> = {}
+): {
+  description: string;
+  quantity: number;
+  unit_cost_cents: number;
+  unit: string;
+  task_ref: string | null;
+  at_customer_price?: boolean;
+} => ({
   description: 'Rehang shed door',
+  quantity: 1,
   unit_cost_cents: 16500,
   unit: 'job',
   task_ref: 'Exterior Storage Door Repair',
@@ -54,7 +72,7 @@ describe('applyPriceBook', () => {
   });
 
   it('leaves the quantity alone — three fixtures at $75 is a real quantity', () => {
-    const items = [{ ...line(), quantity: 3 }];
+    const items = [line({ quantity: 3 })];
     const [result] = applyPriceBook(items, [task()]);
     expect(result.quantity).toBe(3);
   });
@@ -85,6 +103,60 @@ describe('applyPriceBook', () => {
   it('is idempotent', () => {
     const once = applyPriceBook([line()], [task()]);
     expect(applyPriceBook(once, [task()])).toEqual(once);
+  });
+});
+
+// Invoice #798 bills four tasks — $575, $125, $175, $175 — and totals their
+// plain sum, $1,050. No rate on it, no hours, nothing for a duration estimate
+// to beat. The book price is the price.
+describe('applyPriceBook — the book price is final, not a cost basis', () => {
+  it('flags the line so the labour margin is never applied on top', () => {
+    // A $175 door marked up 30% and rounded became a $203.00 quote. The book
+    // price came off an invoice a customer paid; the margin is already in it.
+    const [result] = applyPriceBook([line()], [task()]);
+    expect(result.at_customer_price).toBe(true);
+  });
+
+  it('keeps the book price even when the model wrote a bigger number', () => {
+    const [result] = applyPriceBook([line({ unit_cost_cents: 16500 })], [task()]);
+    expect(result.unit_cost_cents).toBe(15000); // not 16500, and not 21450
+  });
+});
+
+describe('applyPriceBook — hours never beat the book', () => {
+  const hourly = (hours: number) =>
+    line({ quantity: hours, unit: 'hr', unit_cost_cents: 6500 });
+
+  it('takes the book price however many hours the model guessed', () => {
+    // An earlier version let the clock win above ~1.77 hr. It was wrong on the
+    // evidence: hours are how the estimator reaches a number when it has
+    // nothing better, and a paid price is something better.
+    for (const hours of [0.5, 1, 4, 12]) {
+      const [result] = applyPriceBook([hourly(hours)], [task()]);
+      expect(result.unit_cost_cents).toBe(15000);
+      expect(result.at_customer_price).toBe(true);
+    }
+  });
+
+  it('collapses the hours into one job — hours are not a count of doors', () => {
+    // 4 hr against a $150 job is four hours of ONE door. Multiplying would
+    // bill $600, and the customer should read "1 job, $150" regardless.
+    const [result] = applyPriceBook([hourly(4)], [task()]);
+    expect(result.quantity).toBe(1);
+    expect(result.unit).toBe('job');
+  });
+
+  it('DOES multiply a counted book price — three fixtures really are three', () => {
+    const fixtures = task({ name: 'Light Fixture Install', price_cents: 7500, unit: 'each' });
+    const items = [line({ task_ref: 'Light Fixture Install', quantity: 3, unit: 'each', unit_cost_cents: 9000 })];
+    const [result] = applyPriceBook(items, [fixtures]);
+    expect(result.unit_cost_cents).toBe(7500);
+    expect(result.quantity).toBe(3); // $225 for the line
+  });
+
+  it('clears a task_ref the book does not contain, so nothing downstream trusts it', () => {
+    const [result] = applyPriceBook([line({ task_ref: 'Invented Task' })], [task()]);
+    expect(result.task_ref).toBeNull();
   });
 });
 

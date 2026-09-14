@@ -38,6 +38,8 @@ export type PublicQuote = {
     /** Customer price per unit. Materials include their tiered markup (0010). */
     unit_cost_cents: number;
     cost_cents?: number | null;
+    /** unit_cost_cents is final — no labour margin. Price book, or a floor/rounding line (0012). */
+    at_customer_price?: boolean | null;
     category: string;
   }[];
 };

@@ -106,3 +106,123 @@ describe('every surface agrees', () => {
     expect(quoteTotalCents(items as never, 0)).toBe(estimateTotalCents(items, 0));
   });
 });
+
+// Invoice #798, the document the customer actually paid. Four task lines,
+// quantity 1 each, and the total is their plain sum:
+//
+//   Interior Dry Wall & Wall Repairs   1   $575.00
+//   Front Gutter Repair                1   $125.00
+//   Exterior Storage Door              1   $175.00
+//   Exterior Door Prep & Paint         1   $175.00
+//                              Total       $1,050.00
+//
+// No hours. No rate. No materials line. No markup line. No rounding. No tax.
+// This is the shape the estimator has to be able to produce, and for a long
+// time it could not: the same shed door came back as $942.50, then $514, then
+// $203.00 with a $6.15 rounding line stapled to it.
+describe('invoice #798 — a quote is the sum of its task prices', () => {
+  const taskLine = (description: string, cents: number) => ({
+    category: 'labor' as const,
+    description,
+    quantity: 1,
+    unit: 'job',
+    unit_cost_cents: cents,
+    at_customer_price: true,
+  });
+
+  const invoice798 = [
+    taskLine('Interior Dry Wall & Wall Repairs', $(575)),
+    taskLine('Front Gutter Repair', $(125)),
+    taskLine('Exterior Storage Door', $(175)),
+    taskLine('Exterior Door Prep & Paint', $(175)),
+  ];
+
+  it('totals $1,050 — the plain sum, at any markup', () => {
+    for (const markup of [0, 15, 30, 45, 100]) {
+      expect(estimateTotalCents(invoice798, markup)).toBe($(1050));
+    }
+  });
+
+  it('prices the shed door at $350, because it was two tasks', () => {
+    // Every bad draft on this job priced one task and stopped. The rehang
+    // alone is $175; the job the customer paid for was rehang plus prep and
+    // paint.
+    const door = invoice798.slice(2);
+    expect(estimateTotalCents(door, MARKUP)).toBe($(350));
+  });
+
+  it('shows the customer and the Builder the same number', () => {
+    expect(quoteTotalCents(invoice798 as never, MARKUP)).toBe(
+      estimateTotalCents(invoice798, MARKUP)
+    );
+  });
+});
+
+// The shed door, end to end. This is the regression test for the draft the
+// Builder was actually shown, and the numbers below are his, not invented:
+//
+//   Exterior Storage Door Repair   1 JOB · LABOR          $150.00
+//   Rounded to the nearest booking increment   1 JOB      $  6.15
+//   TOTAL · INCL. 30% ON LABOUR                           $203.00
+//
+// The $150 was itself wrong — #798 bills this task at $175, and the seed had
+// mis-transcribed it — but the mechanism is what this tests. The estimator took
+// a paid price, applied the 30% labour margin on top, rounded toward the next
+// $25 increment, then walked past $200 hunting a whole-dollar total and stopped
+// at $203.00, labelling the line "Rounded to the nearest booking increment" on
+// a total that is not on any increment. The lines below use the correct $175.
+describe('a price-book line is never marked up — the shed door', () => {
+  const bookLine = {
+    category: 'labor' as const,
+    description: 'Exterior Storage Door Repair',
+    quantity: 1,
+    unit: 'job',
+    unit_cost_cents: $(175),
+    at_customer_price: true,
+  };
+
+  it('bills the price the customer actually paid', () => {
+    expect(estimateTotalCents([bookLine], MARKUP)).toBe($(175));
+  });
+
+  it('does not reach $227.50, which is the margin charged twice', () => {
+    expect(estimateTotalCents([bookLine], MARKUP)).toBeLessThan($(227.5));
+  });
+
+  it('holds at every markup — the flag beats the percentage', () => {
+    for (const markup of [0, 15, 30, 45, 100]) {
+      expect(estimateTotalCents([bookLine], markup)).toBe($(175));
+    }
+  });
+
+  it('adds materials on top without marking the book price up with them', () => {
+    // $40 of hardware at the 15% band = $46. The door stays $150.
+    const withParts = applyMaterialsMarkup(
+      [bookLine, { category: 'materials', description: 'Hinges', quantity: 1, unit: 'ea', unit_cost_cents: $(40) }],
+      DEFAULT_MATERIALS_BANDS
+    );
+    expect(estimateTotalCents(withParts, MARKUP)).toBe($(221));
+  });
+
+  it('still marks up hourly labour sitting beside a book line', () => {
+    // The flag is per line, not per estimate. 2 hr x $65 x 1.30 = $169.
+    const mixed = [bookLine, { category: 'labor', quantity: 2, unit: 'hr', unit_cost_cents: $(65) }];
+    expect(estimateTotalCents(mixed, MARKUP)).toBe($(175) + $(169));
+  });
+
+  it('shows the customer and the Builder the same number', () => {
+    expect(quoteTotalCents([{ ...bookLine, description: 'Exterior Storage Door Repair' }] as never, MARKUP)).toBe(
+      estimateTotalCents([bookLine], MARKUP)
+    );
+  });
+});
+
+describe('legacy estimates do not move', () => {
+  // One of these is hash-pinned to a signed acceptance. Silently repricing a
+  // contract is exactly what that hash exists to prevent.
+  it('an estimate with no flags and no cost_cents prices the old way', () => {
+    const items = [labour(3, 95), { category: 'materials', quantity: 1, unit_cost_cents: $(395), cost_cents: null }];
+    expect(usesTieredMaterials(items)).toBe(false);
+    expect(estimateTotalCents(items, MARKUP)).toBe(Math.round(($(285) + $(395)) * 1.3));
+  });
+});
