@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
+import { ESTIMATE_MODEL } from '@/lib/estimates/model';
+
+// A hardcoded model id sat here for months and only surfaced when it stopped
+// being valid — the API answered 400 and the Builder saw "Sturdy hit a busy
+// moment", which reads as "try again later" for a fault that retrying can
+// never fix. Share the lead pipeline's model so there is one place to change.
+export const maxDuration = 60;
 
 type RateCard = {
   businessName?: string;
@@ -63,8 +70,10 @@ Schema:
 {"project_summary":"one clear sentence describing only the work — scope, location, materials; no remarks about the client","line_items":[{"category":"labor","description":"scope name — short detail of what's included","quantity":1,"unit":"job","unit_cost":0.00}],"notes":"any caveats, assumptions, or exclusions"}`;
 
     const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 1200,
+      model: ESTIMATE_MODEL,
+      // 1200 truncated real estimates; a cut-off response fails in JSON.parse
+      // below and surfaces as the same unhelpful "busy moment".
+      max_tokens: 4000,
       messages: [{ role: 'user', content: prompt }],
     });
 
@@ -76,9 +85,44 @@ Schema:
     return NextResponse.json({ estimate });
   } catch (err) {
     console.error('Generate estimate error:', err);
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Unknown error' },
-      { status: 500 }
-    );
+    const { message, retryable } = describeFailure(err);
+    return NextResponse.json({ error: message, retryable }, { status: 500 });
   }
+}
+
+/**
+ * Turn a failure into something a contractor can act on.
+ *
+ * The old handler returned the raw SDK message, and the client hid anything
+ * technical behind "Sturdy hit a busy moment. Tap Generate again." Well meant —
+ * a Builder should never read a stack trace — but it collapsed every distinct
+ * fault into one sentence that says "retry". A rejected API key and a retired
+ * model id both retry forever, and the only way to tell them apart was reading
+ * Vercel's logs. That cost three rounds of guessing to diagnose once.
+ *
+ * So the server classifies, and says plainly whether retrying can help. The
+ * detail stays in the log; the Builder gets a verdict.
+ */
+function describeFailure(err: unknown): { message: string; retryable: boolean } {
+  // Duck-typed rather than `instanceof Anthropic.APIError`: the SDK's error
+  // classes are not always the same object across bundling and test mocks, and
+  // a failing instanceof here would throw inside the error handler itself.
+  const raw = (err as { status?: unknown } | null)?.status;
+  const status = typeof raw === 'number' ? raw : undefined;
+
+  // 401/403: bad or missing ANTHROPIC_API_KEY. 400: usually a model id the API
+  // no longer accepts. Neither improves by pressing the button again.
+  if (status === 401 || status === 403) {
+    return { message: 'Sturdy cannot reach its AI service — the API key is being rejected. This needs fixing in settings; retrying will not help.', retryable: false };
+  }
+  if (status === 400) {
+    return { message: 'Sturdy sent a request its AI service refused. This is a configuration problem, not a busy moment — retrying will not help.', retryable: false };
+  }
+  if (status === 429 || status === 529 || (status !== undefined && status >= 500)) {
+    return { message: 'The AI service is busy. Tap Generate again — your photos and voice note are saved.', retryable: true };
+  }
+  if (err instanceof SyntaxError) {
+    return { message: 'Sturdy could not read the estimate it generated. Try again.', retryable: true };
+  }
+  return { message: 'Something went wrong generating the estimate. Try again.', retryable: true };
 }
