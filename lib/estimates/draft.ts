@@ -24,7 +24,8 @@ import { markedUpUnitCostCents, parseBands, type MarkupBand } from '@/lib/pricin
 // to read across tables and write estimates), so it re-checks builder_id on every
 // query rather than relying on RLS.
 
-export const ESTIMATE_MODEL = process.env.ANTHROPIC_ESTIMATE_MODEL || 'claude-sonnet-5';
+export { ESTIMATE_MODEL } from './model';
+import { ESTIMATE_MODEL } from './model';
 
 // Used only when the Builder hasn't set a rate card yet (spec's fallback path).
 const FALLBACK_STANDARD_RATE_CENTS = 6500;

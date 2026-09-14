@@ -538,8 +538,14 @@ export default function Home() {
           .catch(() => {});
       }
       else {
-        // Never show raw JSON or technical dumps to a Builder
-        const msg = r.error && !/[{}"]|error_type|overloaded_error|request_id/i.test(r.error)
+        // The server classifies the failure and sends back something already
+        // safe to show, plus whether pressing Generate again can help. The old
+        // code here rewrote every technical-looking error as "busy moment",
+        // which told a Builder to retry forever against a rejected API key.
+        // The regex is kept as a backstop for older responses and for anything
+        // that reaches here without having been classified.
+        const looksTechnical = /[{}"]|error_type|overloaded_error|request_id/i.test(r.error || '');
+        const msg = r.error && !looksTechnical
           ? r.error
           : "Sturdy hit a busy moment. Tap Generate again — your photos and voice note are saved.";
         setGenerateError(msg);
