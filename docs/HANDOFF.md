@@ -389,10 +389,32 @@ and in that comparable's `scope_note` because the Builder said it.
 **The door ladder**, which is the sharpest calibration reference available:
 
 ```
-$150   rehang, align, reinforce, hardware        (#798)
+$175   rehang, align, reinforce, hardware        (#798)
+$175   prep & paint: clean, sand, prime, 2 coats (#798)
 $325   frame/jamb repair, PVC trim, materials    (#796)
 $400   full pre-hung replacement, 2 workers      (#787, 2025)
 ```
+
+The first rung read `$150` until the #798 PDF was checked against the seed; it
+is $175. The prep & paint rung is on the same invoice as the rehang, and that
+pairing is the more important fact: the shed door job the Builder actually
+billed was **two tasks, $350**, not one. Every draft that has gone wrong on
+this job picked one task and stopped.
+
+**#798 is the shape of a real invoice for this business** and is worth reading
+as a specification:
+
+```
+Interior Dry Wall & Wall Repairs   1   $575.00
+Front Gutter Repair                1   $125.00
+Exterior Storage Door              1   $175.00
+Exterior Door Prep & Paint         1   $175.00
+                           Total       $1,050.00
+```
+
+Four task lines, quantity 1 each, round numbers, and the total is their plain
+sum. No hours. No rate. No separate materials line — "replace hardware as
+needed" is inside the $175. No markup line. No rounding. No tax.
 
 Also learned: **next invoice number is 799** (the sequence has gaps — 748, 749,
 752, 754, 763, 791, 792 — so an importer must not assume contiguity); several

@@ -28,7 +28,9 @@ cross join (values
   ('TV Mount',                       'Mount a TV to an existing or new wall bracket',                         'fixed', 12500, 'each','mounting',   null, 'builder-stated 2026', 'confirmed'),
   ('Front Gutter Repair',            'Re-secure downspout, secure straps and screws, inspect connection',     'fixed', 12500, 'job', 'exterior',   null, '798', 'confirmed'),
   ('Prep & Paint – Front Posts',     'Surface prep and exterior paint application to front posts',            'fixed', 15000, 'job', 'painting',   null, '795', 'confirmed'),
-  ('Exterior Storage Door Repair',   'Rehang door, adjust alignment, reinforce attachment points, replace hardware as needed', 'fixed', 15000, 'job', 'doors', null, '798', 'confirmed'),
+  -- $175, not $150. Seeded wrong the first time; #798 bills this at $175 and
+  -- the customer paid it. Nothing else on that invoice was mis-transcribed.
+  ('Exterior Storage Door Repair',   'Rehang door, adjust alignment, reinforce attachment points, replace hardware as needed', 'fixed', 17500, 'job', 'doors', null, '798', 'confirmed'),
   ('Exterior Door Prep & Paint',     'Clean, sand, prime exposed wood, two finish coats',                     'fixed', 17500, 'job', 'painting',   null, '798', 'confirmed'),
   ('Door Frame / Jamb Repair',       'Repair damaged lower door frame or jamb, reinforced PVC trim replacement, secure mounting area, patch/caulk/touch-up. Labour and materials included.', 'fixed', 32500, 'job', 'doors', null, '796', 'confirmed'),
 
