@@ -42,6 +42,12 @@ export type DraftLineItem = {
   task_ref?: string | null;
   /** What the Builder paid per unit. Materials only; see lib/pricing/materials.ts. */
   cost_cents?: number | null;
+  /**
+   * unit_cost_cents is the FINAL customer price — the labour margin does not
+   * apply. True for price-book lines and for floor/rounding adjustments. See
+   * migration 0012 and lib/pricing/total.ts.
+   */
+  at_customer_price?: boolean;
 };
 
 export type DraftEstimate = {
@@ -190,7 +196,7 @@ export type RateFloorRules = {
   materialsPreMarked?: boolean;
 };
 
-const HOUR_UNITS = new Set(['hr', 'hrs', 'hour', 'hours']);
+import { HOUR_UNITS } from '@/lib/pricing/units';
 
 const DISPOSAL_PATTERN = /\b(haul[- ]?away|haul[- ]?off|hauling|disposal|dispose|debris|dump(?:ing| fee)?|clean[- ]?up)\b/i;
 
@@ -297,12 +303,22 @@ export function applyRateCardFloor(
   const floor = isSmallJob ? rules.smallJobMinCents : rules.serviceCallMinCents;
 
   const multiplier = 1 + markupPct / 100;
-  const laborTotal = Math.round(laborSubtotal * multiplier);
+  // Labour splits two ways. Hourly lines are cost and get the margin; a line
+  // priced from the Builder's book is already what a customer paid for that
+  // work, so it is added as it stands. Marking it up is how $150 became $203.
+  const markedLabor = lineItems
+    .filter(item => item.category !== 'materials' && !item.at_customer_price)
+    .reduce((sum, item) => sum + valueOf(item), 0);
+  const fixedLabor = lineItems
+    .filter(item => item.category !== 'materials' && item.at_customer_price)
+    .reduce((sum, item) => sum + valueOf(item), 0);
+
+  const laborTotal = Math.round(markedLabor * multiplier) + fixedLabor;
   // Under the tiered scheme the materials lines are already at customer price;
   // multiplying again would charge the materials markup twice.
   const materialsTotal = rules.materialsPreMarked
     ? materialsSubtotal
-    : Math.round(subtotal * multiplier) - laborTotal;
+    : Math.round(subtotal * multiplier) - Math.round(laborSubtotal * multiplier);
   const total = laborTotal + materialsTotal;
 
   let target = total;
@@ -331,34 +347,31 @@ export function applyRateCardFloor(
       if (!reason) reason = 'Rounded to the nearest booking increment';
     }
   }
+  // Land on a whole dollar, but ONLY where a rule already moved the price. A
+  // floor plus marked-up materials lands on an arbitrary cent — $158.33 — and
+  // no contractor hands anyone a quote like that. Lifting the TARGET is
+  // cent-exact; the old code chased the same guarantee by walking the subtotal
+  // upward until its marked-up value happened to be whole, overshooting by up
+  // to several dollars.
+  //
+  // An honestly-priced job with no floor and no rounding configured is left
+  // exactly as it is. Rounding it here would add a stray few cents of its own
+  // making, which is the opposite of the point.
+  if (target > total) target = Math.ceil(target / 100) * 100;
+
   if (target <= total) return lineItems;
 
-  // Work backwards through the markup so the adjustment lands the TOTAL on the
-  // target rather than the subtotal. Dividing and rounding once lands a cent
-  // short — $149.99 against a $145 floor — so solve for the smallest subtotal
-  // whose marked-up total actually clears the target. With an awkward markup
-  // the exact cent may be unreachable; never landing under it is what matters.
-  // Land on a whole dollar. Solving the markup backwards for an exact target
-  // usually can't be hit to the cent, and the leftover surfaced as a $150.01
-  // quote — a number no contractor would hand anyone. Take the smallest
-  // subtotal that both clears the target and produces a whole-dollar total.
+  // The adjustment is the difference, full stop — it is computed FROM the total,
+  // so it must not then be fed back through the markup that produced the total.
   //
-  // Only part of the subtotal gets multiplied once materials are pre-marked, so
-  // the solve is written against that split. With the legacy scheme flatBase is
-  // zero and this reduces exactly to the old arithmetic.
-  const markedBase = rules.materialsPreMarked ? laborSubtotal : subtotal;
-  const flatBase = rules.materialsPreMarked ? materialsSubtotal : 0;
-  const totalFor = (base: number) => Math.round(base * multiplier) + flatBase;
-
-  let needed = Math.round((target - flatBase) / multiplier);
-  while (totalFor(needed) < target) needed += 1;
-  let guard = 0;
-  while (totalFor(needed) % 100 !== 0 && guard < 500) {
-    needed += 1;
-    guard += 1;
-  }
-
-  const shortfall = needed - markedBase;
+  // This used to solve the markup backwards for a subtotal whose marked-up value
+  // cleared the target, then climb until that value landed on a whole dollar.
+  // Both steps overshoot: a $195 labour total rounding toward a $25 increment
+  // targeted $200, and the whole-dollar hunt walked past it to $203.00 — with
+  // the line still labelled "Rounded to the nearest booking increment" on a
+  // total that was not on an increment. Flagging the line as already-at-customer
+  // -price makes the total land exactly on target and deletes the search.
+  const shortfall = target - total;
   if (shortfall <= 0) return lineItems;
 
   return [
@@ -369,6 +382,7 @@ export function applyRateCardFloor(
       quantity: 1,
       unit: 'job',
       unit_cost_cents: shortfall,
+      at_customer_price: true,
     },
   ];
 }
@@ -573,13 +587,15 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   //  3. applyPriceBook has the LAST word. A book price is already what the
   //     customer pays, so it must overwrite a marked-up materials line rather
   //     than be marked up again — the Builder's own number is the final answer,
-  //     not an input to further arithmetic.
+  //     not an input to further arithmetic. It needs the markup to decide
+  //     whether the hours on the line would out-bill the book price.
   //
   // Then the floor compares the real, final numbers.
   const bands = parseBands(rates.materials_markup_bands);
   const priced = applyPriceBook(
     applyMaterialsMarkup(absorbDisposal(parsedDraft.line_items), bands),
-    priceBook
+    priceBook,
+    Number(markupPct)
   );
   const draft = {
     ...parsedDraft,
@@ -627,6 +643,8 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
       unit: item.unit,
       unit_cost_cents: item.unit_cost_cents,
       cost_cents: item.cost_cents ?? null,
+      at_customer_price: item.at_customer_price === true,
+      task_ref: item.task_ref ?? null,
       position,
     }))
   );

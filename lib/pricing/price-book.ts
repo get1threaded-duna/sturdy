@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isHourlyUnit } from '@/lib/pricing/units';
 
 /**
  * The Builder's own prices, as the estimator's first source of truth.
@@ -100,33 +101,104 @@ ${lines.join('\n')}`
   return blocks.join('\n\n');
 }
 
+type PricedLine = {
+  description: string;
+  quantity: number;
+  unit_cost_cents: number;
+  unit: string;
+  task_ref?: string | null;
+  at_customer_price?: boolean;
+};
+
 /**
- * Force every matched line onto the Builder's price.
+ * Put every matched line on the Builder's own price — or on the clock, if the
+ * clock comes out higher.
  *
- * The model picks the task; the code sets the price. Without this the model
- * "uses" a $150 task and writes $165 because the job looked slightly bigger —
- * which is precisely the drift the price book exists to stop. Matching is by
- * name, case-insensitively, and only against fixed-price entries.
+ * The model picks the task; the code decides what it costs. Without that split
+ * the model "uses" a $150 task and writes $165 because the job looked slightly
+ * bigger, which is exactly the drift the price book exists to stop.
  *
- * Quantity is left alone: three light fixtures at $75 is a real quantity, and
- * the Builder's invoices do bill that way.
+ * THE PER-JOB PRICE IS FINAL, NOT A COST BASIS. It came off an invoice a
+ * customer paid, so the Builder's margin is already inside it. Applying the
+ * labour margin on top charges that margin twice — a $150 door billed at $195,
+ * then rounded to $203. The line is flagged `at_customer_price` so the shared
+ * total (lib/pricing/total.ts) adds it rather than multiplying it.
+ *
+ * WHEN THE CLOCK WINS. A flat task price assumes a typical job. Some jobs are
+ * not typical, and the Builder does not eat the difference: if the hours on the
+ * line — billed at the hourly rate WITH the labour margin, so both sides of the
+ * comparison are customer prices — come out above the task price, the line
+ * stays hourly and task_ref is cleared. The book is a floor on what this work
+ * is worth, never a ceiling on a job that is genuinely bigger.
+ *
+ * ONLY AN HOURLY LINE MAY WIN THAT COMPARISON. This is the load-bearing
+ * restriction. A line priced by the hour carries a real duration estimate. A
+ * line the model priced as a lump — "Rehang shed door, 1 job, $165" — is a
+ * guess at a number, and letting a guess beat a price a customer has already
+ * paid would reinstate the exact drift the book exists to stop. Lump sums lose
+ * to the book every time, however large they are.
+ *
+ * The comparison runs on the WHOLE line, not the unit: three fixtures at $75 is
+ * $225 of book price against however long three fixtures actually take.
+ *
+ * One consequence worth being clear-eyed about: on hourly lines this gives the
+ * model's duration estimate a veto over the Builder's own price whenever it
+ * guesses high. That is the intended trade — a long job should bill long — but
+ * it makes hour estimates load-bearing on jobs the book already covers.
  */
-export function applyPriceBook<T extends { description: string; unit_cost_cents: number; unit: string; task_ref?: string | null }>(
+export function applyPriceBook<T extends PricedLine>(
   lineItems: T[],
-  tasks: BuilderTask[]
+  tasks: BuilderTask[],
+  markupPct: number
 ): T[] {
   const fixed = new Map(
     tasks.filter(t => t.kind === 'fixed').map(t => [t.name.trim().toLowerCase(), t])
   );
   if (fixed.size === 0) return lineItems;
 
+  const multiplier = 1 + Number(markupPct || 0) / 100;
+
   return lineItems.map(item => {
     const ref = item.task_ref?.trim().toLowerCase();
     if (!ref) return item;
     const task = fixed.get(ref);
-    if (!task) return item; // a task_ref the book doesn't have is not a price
-    if (item.unit_cost_cents === task.price_cents) return item;
-    return { ...item, unit_cost_cents: task.price_cents, unit: task.unit };
+    if (!task) return { ...item, task_ref: null }; // not in the book, so not a price
+
+    const quantity = item.quantity > 0 ? item.quantity : 1;
+
+    // QUANTITY MEANS TWO DIFFERENT THINGS and the comparison has to respect
+    // that. On an hourly line it is a duration: "4" is four hours of one job,
+    // and multiplying the book's per-job price by it would price one door at
+    // 4 x $150. On a count-based line it is a count: three fixtures really are
+    // three times the book price.
+    if (isHourlyUnit(item.unit)) {
+      const hourlyValue = Math.round(quantity * item.unit_cost_cents * multiplier);
+      // The margin is included because the book price already includes one;
+      // comparing a marked-up number against a raw one would hand the clock the
+      // win on arithmetic alone.
+      if (hourlyValue > task.price_cents) {
+        // Genuinely longer than the task the book describes. Leave it hourly
+        // and drop the reference so nothing downstream reads it as a book price.
+        return { ...item, task_ref: null };
+      }
+      // Collapses to one job at the Builder's price — the hours were only ever
+      // a way of arriving at a number, and the book has a better one.
+      return {
+        ...item,
+        quantity: 1,
+        unit_cost_cents: task.price_cents,
+        unit: task.unit,
+        at_customer_price: true,
+      };
+    }
+
+    return {
+      ...item,
+      quantity,
+      unit_cost_cents: task.price_cents,
+      unit: task.unit,
+      at_customer_price: true,
+    };
   });
 }
 

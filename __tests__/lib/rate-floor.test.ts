@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyRateCardFloor, type DraftLineItem } from '@/lib/estimates/draft';
+import { estimateTotalCents } from '@/lib/pricing/total';
 
 // The minimum used to live only in the prompt, and a real draft came back at
 // $97 against a $145 floor. A contractor's minimum charge is arithmetic, not a
@@ -18,10 +19,12 @@ function labor(hours: number, rateCents: number): DraftLineItem {
   return { category: 'labor', description: 'Work', quantity: hours, unit: 'hr', unit_cost_cents: rateCents };
 }
 
-function totalOf(items: DraftLineItem[], markup = MARKUP): number {
-  const subtotal = items.reduce((sum, i) => sum + Math.round(i.quantity * i.unit_cost_cents), 0);
-  return Math.round(subtotal * (1 + markup / 100));
-}
+// The real shared total, not a local re-implementation of it. These used to
+// diverge: the helper multiplied every line by the markup, which quietly
+// re-marked the floor adjustment once that line became a final price. A test
+// that does its own arithmetic can only ever prove the arithmetic it does.
+const totalOf = (items: DraftLineItem[], markup = MARKUP): number =>
+  estimateTotalCents(items, markup);
 
 describe('applyRateCardFloor', () => {
   it('never produces a total ending in stray cents — no $150.01 quotes', () => {
