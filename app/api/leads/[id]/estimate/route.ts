@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getCurrentBuilder } from '@/lib/subscription';
 import { draftEstimateForLead } from '@/lib/estimates/draft';
+import { describeAiFailure } from '@/lib/ai-failure';
 
 // Stage 3 — draft an estimate from a lead's analysis. Builder-only: drafting
 // spends model tokens and writes to the Builder's estimate ledger, so there is
@@ -32,6 +33,12 @@ export async function POST(request: Request, context: RouteContext<'/api/leads/[
     const draft = await draftEstimateForLead(id, builder.id, { overrideVisitGate });
     return NextResponse.json(draft);
   } catch (error) {
+    console.error('Draft estimate failed:', error);
+    // See the analyze route: AI faults are classified, the gate messages
+    // ("This job needs a site visit…") are deliberate and pass through.
+    const ai = describeAiFailure(error);
+    if (ai) return NextResponse.json({ error: ai.message, retryable: ai.retryable }, { status: 502 });
+
     const message = error instanceof Error ? error.message : 'Could not draft an estimate.';
     const status =
       message === 'Lead not found.' ? 404
