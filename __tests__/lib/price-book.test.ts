@@ -53,20 +53,19 @@ const line = (
 
 describe('applyPriceBook', () => {
   it("overrides the model's number with the Builder's price", () => {
-    const [result] = applyPriceBook([line()], [task()], MARKUP);
+    const [result] = applyPriceBook([line()], [task()]);
     expect(result.unit_cost_cents).toBe(15000);
   });
 
   it('matches the task name case- and whitespace-insensitively', () => {
-    const [result] = applyPriceBook([line({ task_ref: '  exterior STORAGE door repair ' })], [task()], MARKUP);
+    const [result] = applyPriceBook([line({ task_ref: '  exterior STORAGE door repair ' })], [task()]);
     expect(result.unit_cost_cents).toBe(15000);
   });
 
   it('takes the unit from the book too', () => {
     const [result] = applyPriceBook(
       [line({ task_ref: 'TV Mount', unit: 'job' })],
-      [task({ name: 'TV Mount', price_cents: 12500, unit: 'each' })],
-      MARKUP
+      [task({ name: 'TV Mount', price_cents: 12500, unit: 'each' })]
     );
     expect(result.unit).toBe('each');
     expect(result.unit_cost_cents).toBe(12500);
@@ -74,7 +73,7 @@ describe('applyPriceBook', () => {
 
   it('leaves the quantity alone — three fixtures at $75 is a real quantity', () => {
     const items = [line({ quantity: 3 })];
-    const [result] = applyPriceBook(items, [task()], MARKUP);
+    const [result] = applyPriceBook(items, [task()]);
     expect(result.quantity).toBe(3);
   });
 
@@ -82,104 +81,81 @@ describe('applyPriceBook', () => {
     // "Paint a walk-in closet, $300" must not become the price of every closet.
     const comparable = task({ name: 'Indoor painting', kind: 'comparable', price_cents: 30000 });
     const items = [line({ task_ref: 'Indoor painting', unit_cost_cents: 45000 })];
-    expect(applyPriceBook(items, [comparable], MARKUP)[0].unit_cost_cents).toBe(45000);
+    expect(applyPriceBook(items, [comparable])[0].unit_cost_cents).toBe(45000);
   });
 
   it('ignores a task_ref the book does not contain', () => {
     // A hallucinated task name is not a price.
     const items = [line({ task_ref: 'Invented Task', unit_cost_cents: 99900 })];
-    expect(applyPriceBook(items, [task()], MARKUP)[0].unit_cost_cents).toBe(99900);
+    expect(applyPriceBook(items, [task()])[0].unit_cost_cents).toBe(99900);
   });
 
   it('leaves unmatched lines untouched', () => {
     const items = [line({ task_ref: null, unit_cost_cents: 28500 })];
-    expect(applyPriceBook(items, [task()], MARKUP)[0].unit_cost_cents).toBe(28500);
+    expect(applyPriceBook(items, [task()])[0].unit_cost_cents).toBe(28500);
   });
 
   it('is a no-op with an empty book, so drafting still works on day one', () => {
     const items = [line()];
-    expect(applyPriceBook(items, [], MARKUP)).toEqual(items);
+    expect(applyPriceBook(items, [])).toEqual(items);
   });
 
   it('is idempotent', () => {
-    const once = applyPriceBook([line()], [task()], MARKUP);
-    expect(applyPriceBook(once, [task()], MARKUP)).toEqual(once);
+    const once = applyPriceBook([line()], [task()]);
+    expect(applyPriceBook(once, [task()])).toEqual(once);
   });
 });
 
-// The Builder's rule, in his words: price by type of work plus materials, and
-// "only switch to hourly if the hourly cost would outweigh labor per job".
+// Invoice #798 bills four tasks — $575, $125, $175, $175 — and totals their
+// plain sum, $1,050. No rate on it, no hours, nothing for a duration estimate
+// to beat. The book price is the price.
 describe('applyPriceBook — the book price is final, not a cost basis', () => {
   it('flags the line so the labour margin is never applied on top', () => {
-    // A $150 door marked up 30% and rounded became a $203.00 quote. The book
+    // A $175 door marked up 30% and rounded became a $203.00 quote. The book
     // price came off an invoice a customer paid; the margin is already in it.
-    const [result] = applyPriceBook([line()], [task()], MARKUP);
+    const [result] = applyPriceBook([line()], [task()]);
     expect(result.at_customer_price).toBe(true);
   });
 
-  it('keeps the book price even when the labour margin would have beaten it', () => {
-    const [result] = applyPriceBook([line({ unit_cost_cents: 16500 })], [task()], MARKUP);
+  it('keeps the book price even when the model wrote a bigger number', () => {
+    const [result] = applyPriceBook([line({ unit_cost_cents: 16500 })], [task()]);
     expect(result.unit_cost_cents).toBe(15000); // not 16500, and not 21450
   });
 });
 
-describe('applyPriceBook — when the clock outweighs the per-job price', () => {
-  // $65/hr with a 30% margin bills $84.50/hr, so the $150 door is worth about
-  // 1.77 hr. Beyond that the job is genuinely bigger than the task.
+describe('applyPriceBook — hours never beat the book', () => {
   const hourly = (hours: number) =>
     line({ quantity: hours, unit: 'hr', unit_cost_cents: 6500 });
 
-  it('stays hourly when the hours out-bill the task price', () => {
-    const [result] = applyPriceBook([hourly(4)], [task()], MARKUP);
-    expect(result.unit_cost_cents).toBe(6500);
-    expect(result.unit).toBe('hr');
-    // Cleared, so the total applies the margin and nothing treats it as a book
-    // price — 4 hr x $65 x 1.30 = $338.
-    expect(result.task_ref).toBeNull();
-    expect(result.at_customer_price).toBeUndefined();
+  it('takes the book price however many hours the model guessed', () => {
+    // An earlier version let the clock win above ~1.77 hr. It was wrong on the
+    // evidence: hours are how the estimator reaches a number when it has
+    // nothing better, and a paid price is something better.
+    for (const hours of [0.5, 1, 4, 12]) {
+      const [result] = applyPriceBook([hourly(hours)], [task()]);
+      expect(result.unit_cost_cents).toBe(15000);
+      expect(result.at_customer_price).toBe(true);
+    }
   });
 
-  it('takes the book price when the hours come in under it', () => {
-    const [result] = applyPriceBook([hourly(1)], [task()], MARKUP);
-    expect(result.unit_cost_cents).toBe(15000);
-    expect(result.at_customer_price).toBe(true);
-  });
-
-  it('collapses the hours into one job at the book price', () => {
-    // The hours were a route to a number. The book has a better one, and the
-    // customer should read "1 job, $150", not "1.5 hr" of arithmetic.
-    const [result] = applyPriceBook([hourly(1.5)], [task()], MARKUP);
+  it('collapses the hours into one job — hours are not a count of doors', () => {
+    // 4 hr against a $150 job is four hours of ONE door. Multiplying would
+    // bill $600, and the customer should read "1 job, $150" regardless.
+    const [result] = applyPriceBook([hourly(4)], [task()]);
     expect(result.quantity).toBe(1);
     expect(result.unit).toBe('job');
-  });
-
-  it('never multiplies a per-job book price by a number of HOURS', () => {
-    // 4 hr against a $150 job is four hours of one door, not four doors. The
-    // comparison is 4 x $65 x 1.3 = $338 against $150 — not against $600.
-    const [result] = applyPriceBook([hourly(4)], [task()], MARKUP);
-    expect(result.task_ref).toBeNull();
-    expect(result.quantity).toBe(4);
   });
 
   it('DOES multiply a counted book price — three fixtures really are three', () => {
     const fixtures = task({ name: 'Light Fixture Install', price_cents: 7500, unit: 'each' });
     const items = [line({ task_ref: 'Light Fixture Install', quantity: 3, unit: 'each', unit_cost_cents: 9000 })];
-    const [result] = applyPriceBook(items, [fixtures], MARKUP);
+    const [result] = applyPriceBook(items, [fixtures]);
     expect(result.unit_cost_cents).toBe(7500);
     expect(result.quantity).toBe(3); // $225 for the line
   });
 
-  it('NEVER lets a lump sum beat the book — that is the drift it exists to stop', () => {
-    // The model writing "1 job, $650" is a guess at a number, not a duration.
-    // A guess must not override a price a real customer has paid.
-    const items = [line({ unit: 'job', unit_cost_cents: 65000 })];
-    const [result] = applyPriceBook(items, [task()], MARKUP);
-    expect(result.unit_cost_cents).toBe(15000);
-    expect(result.at_customer_price).toBe(true);
-  });
-
   it('clears a task_ref the book does not contain, so nothing downstream trusts it', () => {
-    const [result] = applyPriceBook([line({ task_ref: 'Invented Task' })], [task()], MARKUP);
+    const [result] = applyPriceBook([line({ task_ref: 'Invented Task' })], [task()]);
     expect(result.task_ref).toBeNull();
   });
 });
@@ -262,18 +238,18 @@ describe('price book vs materials markup', () => {
     const marked = applyMaterialsMarkup([paint], DEFAULT_MATERIALS_BANDS);
     expect(marked[0].unit_cost_cents).toBe(4600); // 40 + 15%
 
-    const [final] = applyPriceBook(marked, book, MARKUP);
+    const [final] = applyPriceBook(marked, book);
     expect(final.unit_cost_cents).toBe(5000); // the book wins
   });
 
   it('still records what the Builder paid, so margin stays visible', () => {
-    const [final] = applyPriceBook(applyMaterialsMarkup([paint], DEFAULT_MATERIALS_BANDS), book, MARKUP);
+    const [final] = applyPriceBook(applyMaterialsMarkup([paint], DEFAULT_MATERIALS_BANDS), book);
     expect(final.cost_cents).toBe(4000);
   });
 
   it('marks up a material the book does not cover', () => {
     const unlisted = { ...paint, description: 'Caulk', task_ref: null };
-    const [final] = applyPriceBook(applyMaterialsMarkup([unlisted], DEFAULT_MATERIALS_BANDS), book, MARKUP);
+    const [final] = applyPriceBook(applyMaterialsMarkup([unlisted], DEFAULT_MATERIALS_BANDS), book);
     expect(final.unit_cost_cents).toBe(4600);
   });
 });
