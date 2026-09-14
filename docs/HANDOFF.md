@@ -3,52 +3,11 @@
 Everything needed to continue this work from Claude Code CLI, another machine,
 claude.ai, Cursor, or a fresh session. Nothing here lives only in chat history.
 
-## 0. Resume here — live state, 2026-09-10
+## 0. Resume here — live state, 2026-09-14
 
 Everything below this section is durable reference. THIS section is the
 short-lived "what was I in the middle of", and it is the only part that goes
 stale. Fix it or delete it when the work below is done.
-
-### In flight: moving the app off the apex
-
-The apex belongs to the marketing site (Cloudflare Worker `sturdy1`, reachable
-at `sturdy1.get1threaded.workers.dev`). It was displaced on 2026-08-13 when the
-apex was repointed at Vercel; both hostnames have been serving the app since.
-§6b has the full reasoning. Progress:
-
-- [x] `app.getsturdy.app` added to the Vercel project → Production
-- [x] Verified `app.getsturdy.app/leads` serves the app; magic-link login lands
-      on `/leads`
-- [x] `NEXT_PUBLIC_APP_URL` → `https://app.getsturdy.app`, confirmed
-      2026-09-14. It previously read `http://getsturdy.app`; the scheme
-      mattered because `lib/notify.ts` uses the value verbatim, so `http://`
-      was shipping into lead-notification emails as-is.
-- [ ] Supabase → Authentication → URL Configuration → **Site URL**. The
-      Redirect URLs list already covers `https://app.getsturdy.app/**`; Site URL
-      is the separate single-value field and was still unchecked.
-- [ ] Cloudflare Redirect Rule to protect live quote links (below)
-- [ ] Remove `getsturdy.app` from the Vercel project
-- [ ] Cloudflare → Workers & Pages → `sturdy1` → Domains → Add Custom Domain →
-      `getsturdy.app`. Confirmed empty as of 2026-09-10, so the Worker has no
-      claim on the apex yet. A Worker ROUTE will not work here — routes only
-      fire on proxied hostnames and the apex is currently DNS-only (grey cloud).
-
-The redirect rule, which can be created at any time (it is a no-op until the
-Worker owns the apex). Rules → Redirect Rules → Create:
-
-    expression:  (http.host eq "getsturdy.app" and starts_with(http.request.uri.path, "/p/"))
-    target:      concat("https://app.getsturdy.app", http.request.uri)
-    status:      302
-    preserve query string: OFF   -- http.request.uri already carries it
-
-Dynamic Redirects run before Workers, so this needs no Worker code and survives
-any redeploy of the marketing site. 302 not 301: a permanent redirect gets
-cached in browsers and is painful to undo if marketing later moves into the
-Next app at `/`.
-
-Expect to sign in again after the swap — Supabase cookies are host-scoped.
-If `/leads` bounces to `/login` while `/` still renders, that is the tell:
-`/` is a Client Component and never checks the session.
 
 ### In flight: two migrations and a seed
 
@@ -205,42 +164,57 @@ Materials carry their own bracketed markup (`0010`), not the labour margin.
 
 ## 6b. Hosts and domains
 
-**Canonical host: `https://app.getsturdy.app`.** Reverted 2026-09-10.
+**Settled 2026-09-14.** Marketing owns the apex; the app takes the subdomain.
 
-The apex belongs to the MARKETING SITE, which is a Cloudflare Worker
-(`sturdy1`). On 2026-08-13 the apex was repointed at Vercel on the reasoning
-that a quote link texted to a homeowner should carry the shortest, most
-trustworthy host — which was true, but the apex was already occupied. Both
-hostnames ended up serving the app and the marketing site had nowhere to live.
-Marketing owns the apex; the app takes the subdomain.
+- `getsturdy.app` and `www.getsturdy.app` → Cloudflare Worker `sturdy1`
+  (marketing), both attached as Custom Domains, both proxied.
+- `app.getsturdy.app` → the Next.js app on Vercel, CNAME, **DNS only**.
+- `NEXT_PUBLIC_APP_URL` = `https://app.getsturdy.app`. Only `lib/notify.ts`
+  reads it, to build lead-notification links; nothing hardcodes a host.
+- Supabase Site URL and the redirect list both point at `app.getsturdy.app`.
 
-- `getsturdy.app` → Cloudflare Worker `sturdy1` (marketing). Cloudflare answers
-  before Vercel ever sees the request, which is why the Worker silently wins any
-  fight over the apex. If the apex serves the wrong thing, check Worker routes
-  FIRST — DNS will look correct while the Worker overrides it.
-- `app.getsturdy.app` → the Next.js app on Vercel. It previously held a 308
-  redirect to the apex; that redirect must be removed before it can serve.
-- `NEXT_PUBLIC_APP_URL` must match the canonical host. Only `lib/notify.ts`
-  reads it (to build lead-notification links) — nothing else hardcodes a host.
+**A Cloudflare Redirect Rule forwards old quote links.** Quote links sent
+before the swap point at `getsturdy.app/p/<builder>/j/<slug>`, and the apex is
+now marketing:
 
-**Old quote links are the hazard in any host change.** Links already texted to
-customers point at `getsturdy.app/p/<builder>/j/<slug>`. Once the apex is the
-marketing Worker, those 404 unless the Worker forwards them. The Worker should
-redirect `/p/*` to `app.getsturdy.app/p/*` and keep doing so indefinitely: a
-quote link that dies in a customer's text thread is the worst failure this
-product has, and it fails silently — the Builder never learns the link broke.
+    expression:  (http.host eq "getsturdy.app" and starts_with(http.request.uri.path, "/p/"))
+    target:      concat("https://app.getsturdy.app", http.request.uri)
+    status:      302,  preserve query string OFF
+
+**Keep that rule indefinitely.** A quote link that dies in a customer's text
+thread is the worst failure this product has, and it fails silently — the
+homeowner sees a 404 and the Builder never learns the link broke. 302 not 301,
+so nothing is cached permanently if marketing later moves into the Next app.
+
+### What went wrong the first time, so it is not repeated
+
+On 2026-08-13 the apex was repointed at Vercel to shorten quote links. Sound
+reasoning, but the apex was already occupied by the marketing Worker, and
+Cloudflare answers before Vercel ever sees a request — so the Worker had been
+silently winning that contest, and taking the apex displaced marketing
+entirely. Both hostnames served the app for a month before anyone noticed.
+
+Three things that cost time during the fix, worth knowing before touching DNS
+here again:
+
+* **A Worker ROUTE will not fire on a DNS-only hostname.** Routes need proxied
+  traffic. Use a Custom Domain, which replaces the record with a proxied one.
+* **Redirect Rules also need proxied traffic**, for the same reason. A rule on
+  a grey-cloud hostname is inert and looks broken for no visible cause.
+* **Cloudflare refuses a Custom Domain when a manual record exists** on that
+  hostname ("externally managed DNS records"). Delete the apex record first —
+  and ONLY that one. The `_dmarc`, `resend._domainkey`, and `send` MX/TXT
+  records are Resend's email verification for `noreply@getsturdy.app`;
+  deleting them stops lead notifications being delivered, silently.
 
 **One host matters for auth.** Supabase session cookies are scoped to the host
-that set them, so changing the canonical host invalidates every existing
-session — expect to sign in again, and expect any Builder mid-session to be
-bounced to `/login`. Signing in on one host and browsing another means every
-server-rendered page (`/leads`, `/leads/[id]`, `/billing`) sees no session,
-while `/` still renders because it is a Client Component. That asymmetry is the
-tell. Supabase → Authentication → URL Configuration must list the canonical host
-as Site URL and `<host>/auth/callback` as a redirect URL.
+that set them, so a host change signs everyone out. Signing in on one host and
+browsing another means every server-rendered page (`/leads`, `/leads/[id]`,
+`/billing`) sees no session, while `/` still renders because it is a Client
+Component. That asymmetry is the tell.
 
 **Longer term** the split is worth removing: serve marketing from the Next app
-at `/`, move the Builder estimate tool off the root, and retire the Worker. One
+at `/`, move the Builder estimate tool off the root, retire the Worker. One
 domain, one deploy, no shadowing. `claude/scroll-landing-page-concepts-acq40w`
 holds two unmerged landing-page concepts if that route is taken.
 
