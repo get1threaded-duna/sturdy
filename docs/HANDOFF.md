@@ -19,10 +19,10 @@ apex was repointed at Vercel; both hostnames have been serving the app since.
 - [x] `app.getsturdy.app` added to the Vercel project → Production
 - [x] Verified `app.getsturdy.app/leads` serves the app; magic-link login lands
       on `/leads`
-- [ ] `NEXT_PUBLIC_APP_URL` → `https://app.getsturdy.app` (Production AND
-      Preview), then REDEPLOY. It currently reads `http://getsturdy.app` —
-      note the scheme; `lib/notify.ts` uses the value verbatim, so `http://`
-      ships into lead-notification emails as-is.
+- [x] `NEXT_PUBLIC_APP_URL` → `https://app.getsturdy.app`, confirmed
+      2026-09-14. It previously read `http://getsturdy.app`; the scheme
+      mattered because `lib/notify.ts` uses the value verbatim, so `http://`
+      was shipping into lead-notification emails as-is.
 - [ ] Supabase → Authentication → URL Configuration → **Site URL**. The
       Redirect URLs list already covers `https://app.getsturdy.app/**`; Site URL
       is the separate single-value field and was still unchecked.
