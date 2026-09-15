@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateMarginCents, estimateTotalCents, usesTieredMaterials } from '@/lib/pricing/total';
+import { estimateMarginCents, estimateTotalCents, markupApplies, usesTieredMaterials } from '@/lib/pricing/total';
 import { quoteTotalCents } from '@/lib/quotes';
 import { applyMaterialsMarkup } from '@/lib/estimates/draft';
 import { DEFAULT_MATERIALS_BANDS } from '@/lib/pricing/materials';
@@ -224,5 +224,35 @@ describe('legacy estimates do not move', () => {
     const items = [labour(3, 95), { category: 'materials', quantity: 1, unit_cost_cents: $(395), cost_cents: null }];
     expect(usesTieredMaterials(items)).toBe(false);
     expect(estimateTotalCents(items, MARKUP)).toBe(Math.round(($(285) + $(395)) * 1.3));
+  });
+});
+
+// The lead page labelled every total "incl. 30% on labour". On a quote built
+// from the price book nothing is marked up, so the Builder read $175.00 beside
+// a claim that 30% was inside it. Both cannot be true.
+describe('markupApplies — does the label tell the truth', () => {
+  const bookLine = {
+    category: 'labor' as const,
+    quantity: 1,
+    unit_cost_cents: $(175),
+    at_customer_price: true,
+  };
+
+  it('is false for a quote built entirely from the book', () => {
+    expect(markupApplies([bookLine])).toBe(false);
+  });
+
+  it('is true the moment one line is priced by the hour', () => {
+    expect(markupApplies([bookLine, labour(2, 65)])).toBe(true);
+  });
+
+  it('is false when book tasks sit beside pre-marked materials', () => {
+    // Materials carry their own tiered markup, not the labour margin.
+    const parts = { category: 'materials' as const, quantity: 1, unit_cost_cents: $(46), cost_cents: $(40) };
+    expect(markupApplies([bookLine, parts])).toBe(false);
+  });
+
+  it('is true for a legacy estimate, where the markup covered everything', () => {
+    expect(markupApplies([labour(2, 85), { category: 'materials', quantity: 1, unit_cost_cents: $(10) }])).toBe(true);
   });
 });

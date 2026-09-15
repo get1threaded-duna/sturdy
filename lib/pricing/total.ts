@@ -53,6 +53,21 @@ export function usesTieredMaterials(items: PricedLine[]): boolean {
   return items.some(isFinalPrice);
 }
 
+/**
+ * Did the labour margin actually move this total?
+ *
+ * The lead page labelled every total "incl. 30% on labour" unconditionally,
+ * which was true while all labour was hours x rate. On a quote built entirely
+ * from the price book nothing is marked up — the Builder reads $175.00 beside a
+ * claim that 30% is baked into it, and both cannot be right.
+ *
+ * Legacy estimates answer true: the markup did cover their whole subtotal.
+ */
+export function markupApplies(items: PricedLine[]): boolean {
+  if (!usesTieredMaterials(items)) return true;
+  return items.some(item => item.category !== 'materials' && !isFinalPrice(item));
+}
+
 /** What the customer owes. */
 export function estimateTotalCents(items: PricedLine[], markupPct: number): number {
   const multiplier = 1 + Number(markupPct || 0) / 100;
