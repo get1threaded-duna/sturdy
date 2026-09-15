@@ -65,10 +65,26 @@ export type DraftEstimate = {
 export const DRAFT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['project_summary', 'line_items', 'notes'],
+  required: ['project_summary', 'line_items', 'notes', 'considered_tasks'],
   properties: {
     project_summary: { type: 'string' },
     notes: { type: 'string' },
+    // Every price-book task that could plausibly apply to this job and was NOT
+    // priced, with the reason. Required, so leaving work out costs the model a
+    // sentence it has to justify. A job that genuinely needs one task returns
+    // an empty array, and that is a claim rather than a silence.
+    considered_tasks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['task_ref', 'reason'],
+        properties: {
+          task_ref: { type: 'string' },
+          reason: { type: 'string' },
+        },
+      },
+    },
     line_items: {
       type: 'array',
       items: {
@@ -114,11 +130,15 @@ const dollars = (cents: number) => (cents / 100).toFixed(2);
 // each press of Draft again would round up again and climb forever.
 
 
+/** A price-book task the estimator looked at and chose not to quote. */
+export type ConsideredTask = { task_ref: string; reason: string };
+
 /** Parse and clamp the model's output. Never trust it straight into the DB. */
 export function parseDraft(value: unknown): {
   project_summary: string;
   notes: string;
   line_items: DraftLineItem[];
+  considered_tasks: ConsideredTask[];
 } {
   if (!value || typeof value !== 'object') throw new Error('Claude returned an invalid draft.');
   const raw = value as Record<string, unknown>;
@@ -149,10 +169,25 @@ export function parseDraft(value: unknown): {
   }
   if (line_items.length === 0) throw new Error('Claude returned no usable line items.');
 
+  // An exclusion with no reason is the silence this field exists to prevent,
+  // so both halves must be present or the entry is dropped rather than shown
+  // to the Builder as a bare task name.
+  const considered: ConsideredTask[] = [];
+  const rawConsidered = Array.isArray(raw.considered_tasks) ? raw.considered_tasks : [];
+  for (const entry of rawConsidered) {
+    if (!entry || typeof entry !== 'object') continue;
+    const it = entry as Record<string, unknown>;
+    const task_ref = typeof it.task_ref === 'string' ? it.task_ref.trim().slice(0, 200) : '';
+    const reason = typeof it.reason === 'string' ? it.reason.trim().slice(0, 500) : '';
+    if (!task_ref || !reason) continue;
+    considered.push({ task_ref, reason });
+  }
+
   return {
     project_summary: typeof raw.project_summary === 'string' ? raw.project_summary.trim() : '',
     notes: typeof raw.notes === 'string' ? raw.notes.trim() : '',
     line_items: line_items.slice(0, 20),
+    considered_tasks: considered.slice(0, 12),
   };
 }
 
@@ -503,11 +538,21 @@ PRICING RULES
   and paint $175, total $1,050. There is no hourly rate anywhere on it. When the
   work matches a task in the price book above, that task IS the line: set
   task_ref, quantity 1, unit "job".
-- COVER THE WHOLE JOB. This is the single most common failure. One job often
-  needs SEVERAL tasks — the shed door on #798 was a rehang AND a prep-and-paint,
-  two lines, $350 together. Before you answer, re-read the field read and ask
-  which tasks it supports that you have not listed. Missing a task the work
-  plainly needs costs the contractor more than any mispriced line.
+- COVER THE WHOLE JOB. This is the single most common failure, and it costs
+  this contractor more than any mispriced line. One job usually needs SEVERAL
+  tasks. The shed door on invoice #798 was a rehang AND a prep-and-paint — two
+  lines, $350 together — on one door. Restoring something to working order
+  normally means repairing it and then finishing it: a door that is rehung is
+  often also bare wood that needs priming and painting; a wall that is patched
+  is also a wall that needs sanding and paint.
+- ACCOUNT FOR EVERY TASK YOU DID NOT PRICE. Walk the price book above and find
+  every task that could plausibly apply to this job. Price the ones the work
+  needs. For each of the rest, put an entry in considered_tasks naming the task
+  and saying in one sentence why it does not apply here — the photos show it is
+  already done, the customer did not ask for it, the read does not support it.
+  You may not leave a plausible task out of both lists. If the job genuinely
+  needs one task and nothing else, return an empty considered_tasks array and
+  stand behind it.
 - HOURS ARE THE FALLBACK, not the default. Use them only for work no task in the
   book covers. Then set quantity = hours, unit = "hr", unit_cost = the hourly
   rate above, and be honest about duration: 45 minutes is 0.75 hr, and mounting
@@ -605,6 +650,21 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
     ? `Priced from a low-confidence photo read at the contractor's request; a site visit was recommended. Confirm the assumptions below before sending.\n\n${draft.notes}`.trim()
     : draft.notes;
 
+  // Work the estimator decided against, kept OUT of `notes` because notes go to
+  // the homeowner and a price beside a task they are not being charged for
+  // reads as a price. Only entries the book actually contains survive: a
+  // hallucinated task name is not a scope decision, and showing one would send
+  // the Builder looking for a price that does not exist.
+  const bookNames = new Map(priceBook.map(t => [t.name.trim().toLowerCase(), t]));
+  const excluded = draft.considered_tasks
+    .map(c => ({ task: bookNames.get(c.task_ref.trim().toLowerCase()), reason: c.reason }))
+    .filter((c): c is { task: (typeof priceBook)[number]; reason: string } => c.task != null);
+  const scope_notes = excluded.length
+    ? excluded
+        .map(c => `${c.task.name} ($${dollars(c.task.price_cents)}) — ${c.reason}`)
+        .join('\n')
+    : null;
+
   const { data: estimate, error: estErr } = await supabase
     .from('estimates')
     .insert({
@@ -612,6 +672,7 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
       lead_id: leadId,
       project_summary: draft.project_summary,
       notes,
+      scope_notes,
       markup_pct: markupPct,
       status: 'draft', // approval gate — never 'final' from here
     })

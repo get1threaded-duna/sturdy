@@ -221,6 +221,25 @@ export default async function LeadDetailPage({
                     {lead.estimate.notes}
                   </p>
                 )}
+                {lead.estimate.scope_notes && (
+                  // Work the estimator decided against, and why. Builder-only —
+                  // this is deliberately not in `notes`, which the homeowner
+                  // reads on the quote.
+                  <div
+                    style={{
+                      marginTop: 14, paddingTop: 12, borderTop: `1px solid ${C.border}`,
+                    }}
+                  >
+                    <div style={{ fontSize: 10, letterSpacing: 2, textTransform: 'uppercase', color: C.blue, marginBottom: 6 }}>
+                      Not priced · only you see this
+                    </div>
+                    {lead.estimate.scope_notes.split('\n').filter(Boolean).map((row, i) => (
+                      <p key={i} style={{ fontSize: 12, color: C.muted, margin: '0 0 5px', lineHeight: 1.5 }}>
+                        {row}
+                      </p>
+                    ))}
+                  </div>
+                )}
                 {lead.quote ? (
                   <QuoteStatus quote={lead.quote} builderSlug={context.builder.slug} />
                 ) : (
