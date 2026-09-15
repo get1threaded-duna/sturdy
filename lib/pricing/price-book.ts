@@ -164,6 +164,44 @@ export function applyPriceBook<T extends PricedLine>(
   });
 }
 
+/**
+ * Price-book tasks named in customer-facing text that the customer is NOT
+ * being charged for.
+ *
+ * `notes` is printed on the quote the homeowner opens. A draft came back with
+ * "Door Frame / Jamb Repair ($325)", "Exterior Door Prep & Paint ($175)" and a
+ * reference to a "$400 pre-hung door ceiling" in it — three entries off the
+ * contractor's rate sheet, handed to a customer who could then negotiate
+ * against numbers that were never on offer.
+ *
+ * A prompt rule now forbids it. This exists because a prompt rule is exactly
+ * what failed the last time scope was addressed that way: it can be reasoned
+ * past, and nothing downstream would notice.
+ *
+ * ONLY UNPRICED TASKS COUNT. A task that IS on the estimate will appear in the
+ * notes as a matter of course — it is the line's own description — and flagging
+ * that would be noise on every single draft. What matters is a price named for
+ * work nobody is buying.
+ *
+ * This reports; it does not rewrite. Silently editing what a contractor is
+ * about to send their customer is worse than telling them about it.
+ */
+export function leakedTaskNames(
+  notes: string,
+  tasks: BuilderTask[],
+  pricedRefs: (string | null | undefined)[]
+): string[] {
+  if (!notes.trim()) return [];
+  const priced = new Set(
+    pricedRefs.filter(Boolean).map(r => (r as string).trim().toLowerCase())
+  );
+  const haystack = notes.toLowerCase();
+  return tasks
+    .filter(t => !priced.has(t.name.trim().toLowerCase()))
+    .filter(t => haystack.includes(t.name.trim().toLowerCase()))
+    .map(t => t.name);
+}
+
 /** Which book entries a draft actually used — for the usage counters. */
 export function matchedTaskIds(
   lineItems: { task_ref?: string | null }[],

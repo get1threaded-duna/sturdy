@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyPriceBook,
   formatPriceBook,
+  leakedTaskNames,
   matchedTaskIds,
   type BuilderTask,
 } from '@/lib/pricing/price-book';
@@ -251,5 +252,62 @@ describe('price book vs materials markup', () => {
     const unlisted = { ...paint, description: 'Caulk', task_ref: null };
     const [final] = applyPriceBook(applyMaterialsMarkup([unlisted], DEFAULT_MATERIALS_BANDS), book);
     expect(final.unit_cost_cents).toBe(4600);
+  });
+});
+
+// A real draft's customer-facing notes contained three entries off the rate
+// sheet — "Door Frame/Jamb Repair ($325)", "Exterior Door Prep & Paint ($175)"
+// and "the $400 pre-hung door ceiling" — handed to a homeowner who could then
+// negotiate against numbers that were never on offer. A prompt rule now
+// forbids it; this is the check that notices when the rule is ignored, because
+// a prompt rule is exactly what failed the last time scope was addressed that
+// way.
+describe('leakedTaskNames — the price book must not reach the customer', () => {
+  const book = [
+    task({ id: 'a', name: 'Exterior Storage Door Repair', price_cents: 17500 }),
+    task({ id: 'b', name: 'Exterior Door Prep & Paint', price_cents: 17500 }),
+    task({ id: 'c', name: 'Door Frame / Jamb Repair', price_cents: 32500 }),
+  ];
+
+  it('flags a task the customer is not being charged for', () => {
+    const notes = 'If the jamb is rotted this becomes a Door Frame / Jamb Repair ($325) instead.';
+    expect(leakedTaskNames(notes, book, ['Exterior Storage Door Repair'])).toEqual([
+      'Door Frame / Jamb Repair',
+    ]);
+  });
+
+  it('stays silent about a task that IS on the estimate', () => {
+    // The line's own description is the task name. Flagging it would fire on
+    // every draft and train the Builder to ignore the warning.
+    const notes = 'Exterior Storage Door Repair assumes the existing frame is sound.';
+    expect(leakedTaskNames(notes, book, ['Exterior Storage Door Repair'])).toEqual([]);
+  });
+
+  it('catches every leak in one pass', () => {
+    const notes =
+      'Could become a Door Frame / Jamb Repair. Exterior Door Prep & Paint is a plausible add-on.';
+    expect(leakedTaskNames(notes, book, ['Exterior Storage Door Repair'])).toEqual([
+      'Exterior Door Prep & Paint',
+      'Door Frame / Jamb Repair',
+    ]);
+  });
+
+  it('matches regardless of case', () => {
+    expect(leakedTaskNames('see exterior DOOR prep & paint', book, [])).toContain(
+      'Exterior Door Prep & Paint'
+    );
+  });
+
+  it('passes clean notes that describe a contingency without naming a price line', () => {
+    // This is the wording the prompt asks for: a warning about THIS job, not a
+    // line lifted off a rate sheet.
+    const notes =
+      'If the frame behind the siding turns out to be rotted, repairing it would add around $325.';
+    expect(leakedTaskNames(notes, book, ['Exterior Storage Door Repair'])).toEqual([]);
+  });
+
+  it('is quiet on empty notes and an empty book', () => {
+    expect(leakedTaskNames('', book, [])).toEqual([]);
+    expect(leakedTaskNames('anything at all', [], [])).toEqual([]);
   });
 });
