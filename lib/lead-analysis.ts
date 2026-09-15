@@ -79,6 +79,24 @@ export function parseLeadAnalysis(value: unknown): LeadAnalysis {
 type AnalysisResult = { status: 'analyzed' | 'needs_visit'; analysis: LeadAnalysis };
 
 /**
+ * The lead's current status forbids a fresh read — it is mid-analysis, or it
+ * has moved past `new`/`needs_visit` into the estimate flow. A conflict with
+ * existing state, not a server fault, so callers answer 409.
+ *
+ * Typed rather than message-matched: the route used to test the error text for
+ * 'already running', which silently sent the sibling case ('This lead cannot be
+ * analyzed now.', thrown one line away in the same guard) to 500.
+ */
+export class LeadStateError extends Error {
+  readonly status = 409;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'LeadStateError';
+  }
+}
+
+/**
  * Analyze one lead after its builder ownership is known. This function uses the
  * service role, so it independently re-checks builder_id before touching photos.
  */
@@ -94,7 +112,7 @@ export async function analyzeLead(leadId: string, builderId: string): Promise<An
     .maybeSingle();
   if (!lead) throw new Error('Lead not found.');
   if (!['new', 'needs_visit'].includes(lead.status as string)) {
-    throw new Error(lead.status === 'analyzing' ? 'Analysis is already running.' : 'This lead cannot be analyzed now.');
+    throw new LeadStateError(lead.status === 'analyzing' ? 'Analysis is already running.' : 'This lead cannot be analyzed now.');
   }
 
   const originalStatus = lead.status as string;
@@ -106,7 +124,7 @@ export async function analyzeLead(leadId: string, builderId: string): Promise<An
     .eq('status', originalStatus)
     .select('id')
     .maybeSingle();
-  if (!claimed) throw new Error('Analysis is already running.');
+  if (!claimed) throw new LeadStateError('Analysis is already running.');
 
   try {
     const { data: photoRows, error: photoError } = await supabase

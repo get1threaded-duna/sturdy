@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLeadAnalysis, VISIT_CONFIDENCE_THRESHOLD } from '@/lib/lead-analysis';
+import { LeadStateError, parseLeadAnalysis, VISIT_CONFIDENCE_THRESHOLD } from '@/lib/lead-analysis';
 
 describe('parseLeadAnalysis', () => {
   it('accepts and normalizes a complete vision result', () => {
@@ -31,5 +31,21 @@ describe('parseLeadAnalysis', () => {
     const parsed = parseLeadAnalysis({ summary: 'Unclear', confidence: 0.4 });
     expect(parsed.recommended_next_step).toBe('site_visit');
     expect(parsed.confidence).toBeLessThan(VISIT_CONFIDENCE_THRESHOLD);
+  });
+});
+
+describe('LeadStateError', () => {
+  // Regression: the analyze route used to map status by matching error text for
+  // 'already running', so the sibling message thrown in the same guard —
+  // 'This lead cannot be analyzed now.', raised when a lead has moved on to
+  // `estimated` — fell through to 500. Both conflicts must carry 409.
+  it('carries 409 for every state conflict, whatever the message', () => {
+    for (const message of ['Analysis is already running.', 'This lead cannot be analyzed now.']) {
+      const error = new LeadStateError(message);
+      expect(error).toBeInstanceOf(Error);
+      expect(error.status).toBe(409);
+      expect(error.name).toBe('LeadStateError');
+      expect(error.message).toBe(message);
+    }
   });
 });

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentBuilder } from '@/lib/subscription';
-import { analyzeLead } from '@/lib/lead-analysis';
+import { analyzeLead, LeadStateError } from '@/lib/lead-analysis';
 
 export const maxDuration = 60;
 
@@ -14,7 +14,10 @@ export async function POST(_request: Request, context: RouteContext<'/api/leads/
     return NextResponse.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Photo analysis failed.';
-    const status = message === 'Lead not found.' ? 404 : message.includes('already running') ? 409 : 500;
+    const status =
+      error instanceof LeadStateError ? error.status
+      : message === 'Lead not found.' ? 404
+      : 500;
     return NextResponse.json({ error: message }, { status });
   }
 }
