@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getStripe } from '@/lib/stripe';
 import { PLANS, type PlanId } from '@/lib/plans';
 import { getCurrentBuilder } from '@/lib/subscription';
-import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 /**
  * Create a Stripe Checkout session for a paid plan. The Stripe customer is
@@ -31,11 +31,26 @@ export async function POST(request: NextRequest) {
     });
     customerId = customer.id;
 
-    const supabase = await createClient();
-    await supabase
+    // Admin client, not the session client. `stripe_customer_id` is a billing
+    // column and 0014 revokes it from `authenticated` — a Builder who can
+    // repoint their own customer id can attach someone else's card, which is
+    // the same class of problem as writing their own plan.
+    //
+    // Ownership is not taken on trust: `builder.id` comes from
+    // getCurrentBuilder() above, which resolves the signed-in login through
+    // profiles.builder_id. The row is re-scoped by that id here, so elevating
+    // the client does not widen what this route can touch.
+    const admin = createAdminClient();
+    const { error } = await admin
       .from('builders')
       .update({ stripe_customer_id: customerId })
       .eq('id', builder.id);
+    // Losing this write is not fatal to the checkout — Stripe already has the
+    // customer — but the next visit would create a SECOND customer for the same
+    // business, which is how duplicate subscriptions start. Say so in the logs.
+    if (error) {
+      console.error('checkout: could not persist stripe_customer_id:', error.message);
+    }
   }
 
   const origin = request.nextUrl.origin;
