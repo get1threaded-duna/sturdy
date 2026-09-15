@@ -199,7 +199,44 @@ invoice that cannot add tax is not a finished invoice. Both are Stage 6/7.
    It produced the $514 and $253 drafts that cost two rounds of diagnosis this
    session. Three options: point it at the same engine, keep patching it, or
    retire it for a marketing landing page. It also holds all ~19 lint errors.
-7. **Delete the stale remote branches.** ~35 of them, all merged or superseded.
+7. **Branch hygiene — already done, and the trap that makes it look otherwise.**
+   An earlier version of this document said "~35 stale branches, all merged or
+   superseded". That was wrong twice over: there were never 35, and acting on
+   the list would have destroyed live work.
+
+   Audited 2026-09-15. The repository deletes head branches automatically on
+   merge, so **nothing needed deleting** — every merged branch was already gone.
+   What remains is 10 branches plus `main`, and none of them is safe to remove
+   without a decision:
+
+   - `feat/followup-ladder` — six commits, the newest 46 minutes old at audit
+     time. **Active work from another session.**
+   - `vercel-agent/fix-rate-card-build` — PR **#15 is still open**.
+   - `claude/handoff-tick-app-url`, `vercel-agent/fix-rate-card-form-type`,
+     `claude/scroll-landing-page-concepts-acq40w`,
+     `claude/agent-tui-openrouter-rql6ux`,
+     `claude/duna-founder-operating-doc-ddnap1`,
+     `claude/llm-telemetry-migration-9evwhi`,
+     `claude/opencode-install-script-yfj5md` — each carries unmerged commits
+     that exist nowhere else. Mostly one-commit experiments, probably
+     disposable, but deleting one loses the only copy. The Builder decides.
+   - `claude/claude-md-documentation-jau2gk` — the designated working branch.
+
+   **Three ways to get this audit wrong**, all of which happened:
+
+   - `git branch -r` reads LOCAL remote-tracking refs, which go stale the
+     moment a branch is deleted on the server. `git fetch --prune` first, and
+     do not suppress its output — a silenced failure is what produced a delete
+     list of eight branches that no longer existed. To be certain, ask GitHub:
+     `GET /repos/:owner/:repo/branches`.
+   - A squash-merged PR leaves its branch as a NON-ancestor of `main`, so
+     `git branch --merged` reports nothing useful and every branch looks
+     unmerged. That is almost certainly where "~35" came from. The real tests
+     are the PR's `merged_at` and `git log origin/main..origin/<branch>`.
+   - Deletion is refused in the Claude Code remote environment anyway — both
+     `git push --delete` and `DELETE /git/refs/heads/...` return 403 *"Write
+     access to this GitHub API path is not permitted through this proxy."* It
+     has to be a human, or a session without that proxy.
 
 ## 6b. Hosts and domains
 
