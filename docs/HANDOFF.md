@@ -3,80 +3,70 @@
 Everything needed to continue this work from Claude Code CLI, another machine,
 claude.ai, Cursor, or a fresh session. Nothing here lives only in chat history.
 
-## 0. Resume here — live state, 2026-09-10
+## 0. Resume here — live state, 2026-09-15
 
 Everything below this section is durable reference. THIS section is the
 short-lived "what was I in the middle of", and it is the only part that goes
 stale. Fix it or delete it when the work below is done.
 
-### In flight: moving the app off the apex
+### Nothing is in flight
 
-The apex belongs to the marketing site (Cloudflare Worker `sturdy1`, reachable
-at `sturdy1.get1threaded.workers.dev`). It was displaced on 2026-08-13 when the
-apex was repointed at Vercel; both hostnames have been serving the app since.
-§6b has the full reasoning. Progress:
+The domain swap is finished (§6b). Migrations `0010`–`0013` are applied. The
+price book is seeded and corrected. `main` is at `ea809ca` and deployed.
 
-- [x] `app.getsturdy.app` added to the Vercel project → Production
-- [x] Verified `app.getsturdy.app/leads` serves the app; magic-link login lands
-      on `/leads`
-- [ ] `NEXT_PUBLIC_APP_URL` → `https://app.getsturdy.app` (Production AND
-      Preview), then REDEPLOY. It currently reads `http://getsturdy.app` —
-      note the scheme; `lib/notify.ts` uses the value verbatim, so `http://`
-      ships into lead-notification emails as-is.
-- [ ] Supabase → Authentication → URL Configuration → **Site URL**. The
-      Redirect URLs list already covers `https://app.getsturdy.app/**`; Site URL
-      is the separate single-value field and was still unchecked.
-- [ ] Cloudflare Redirect Rule to protect live quote links (below)
-- [ ] Remove `getsturdy.app` from the Vercel project
-- [ ] Cloudflare → Workers & Pages → `sturdy1` → Domains → Add Custom Domain →
-      `getsturdy.app`. Confirmed empty as of 2026-09-10, so the Worker has no
-      claim on the apex yet. A Worker ROUTE will not work here — routes only
-      fire on proxied hostnames and the apex is currently DNS-only (grey cloud).
+### The one thing awaiting a verdict
 
-The redirect rule, which can be created at any time (it is a no-op until the
-Worker owns the apex). Rules → Redirect Rules → Create:
+**Redraft the Colleen shed door and read the notes.** PR #52 shipped minutes
+before this was written and has not been seen in a live draft. What to check:
 
-    expression:  (http.host eq "getsturdy.app" and starts_with(http.request.uri.path, "/p/"))
-    target:      concat("https://app.getsturdy.app", http.request.uri)
-    status:      302
-    preserve query string: OFF   -- http.request.uri already carries it
+- The contingency should read like a warning about that job — "if the frame
+  behind the siding turns out to be rotted, repairing it would add around
+  $325" — and NOT name a task off the rate sheet.
+- Prep & paint should appear **once**, in the builder-only section, not in both.
+- A `⚠` line at the top of "Not priced · only you see this" means the prompt
+  did not hold and `leakedTaskNames()` caught it. That is the backstop working,
+  not a failure — but it means the prompt needs another pass.
 
-Dynamic Redirects run before Workers, so this needs no Worker code and survives
-any redeploy of the marketing site. 302 not 301: a permanent redirect gets
-cached in browsers and is painful to undo if marketing later moves into the
-Next app at `/`.
+### The open judgement call, which is the Builder's and not the code's
 
-Expect to sign in again after the swap — Supabase cookies are host-scoped.
-If `/leads` bounces to `/login` while `/` still renders, that is the tell:
-`/` is a Client Component and never checks the session.
+Invoice #798 billed the shed door as **two** tasks: rehang $175 + prep & paint
+$175 = $350. The estimator prices the rehang alone and explains in
+`considered_tasks` that paint was not requested. That reasoning is defensible
+and it is now visible. **If the Builder would have quoted paint anyway**, the
+model is reading "not requested" too strictly and the prompt should tell it
+that restoring something to working order normally includes finishing it.
+That is a one-line prompt change, and it should be made on the Builder's word
+rather than guessed at.
 
-### In flight: two migrations and a seed
+### What shipped 2026-09-14/15
 
-Production is running merged code that expects `0010`. Order matters:
+Four PRs, all merged and deployed. The thread: a $942.50 estimate for a job the
+Builder invoiced at $175.
 
-1. `supabase/migrations/0010_materials_markup.sql` — reported applied
-2. `supabase/migrations/0011_price_book.sql` — PARTIALLY applied. A first run
-   returned 42P07, which means the table exists but the policies and trigger
-   probably do not. Re-run the version on `claude/idempotent-price-book-migration`
-   (PR #46); it is safe to run twice.
-3. Verify: `select policyname from pg_policies where tablename = 'builder_tasks';`
-   must return **4 rows**. Zero means seeding would insert rows RLS then hides
-   from the Builder's own session — a working-looking app with an invisible
-   price book, and the estimator silently back to guessing.
-4. `supabase/seed/price-book-no-worries.sql` — run once.
+- **#49 Price by task, not by the hour.** The engine was built hourly-first with
+  the price book bolted on as an override; #798 shows this business bills four
+  task lines whose plain sum IS the total. Book price now always wins, one job
+  minimum replaces two floors, $25 rounding and the whole-dollar backsolve are
+  deleted. Migration `0012` (`line_items.at_customer_price`, `task_ref`).
+- **#50 Stop claiming a markup that was not applied.** The total read
+  "incl. 30% on labour" on a quote where nothing was marked up.
+- **#51 Make leaving work out cost something.** `considered_tasks` is a required
+  schema field. Migration `0013` (`estimates.scope_notes`, builder-only).
+- **#52 Keep the price book out of the customer's quote.** Notes were naming
+  rate-sheet entries and prices for work nobody was buying.
 
-### The one thing that is unverified
+### Three lessons worth not relearning
 
-**Redraft the Colleen shed door lead.** Every pricing change of 2026-08-18
-rests on one untested claim: that a job the estimator once priced at $942.50
-now comes out at **$150–$325**, with replacement described in notes rather than
-priced. If it comes back near $900 the price book is not being consulted, and
-the draft itself is the evidence needed to find out why.
-
-### Open PRs
-
-- **#45** — this document
-- **#46** — idempotent `0009`–`0011`
+1. **A prompt rule cannot enforce anything the output does not have to say.**
+   #49 added "cover the whole job" and the very next draft ignored it. An
+   omission cost the model nothing — silence and a decision produced identical
+   JSON. #51 worked because it made the model write the decision down.
+2. **A price off a paid invoice is a FINAL price, never a cost basis.** Every
+   arithmetic bug this session was some version of multiplying one again.
+3. **Check what is deployed before diagnosing behaviour.** Two rounds were spent
+   on a draft produced by unmerged code and an unreseeded book. The tell is
+   cheap: if "Rounded to the nearest booking increment" appears at all, the code
+   is older than #49.
 
 ## 1. Get the code
 
@@ -133,8 +123,8 @@ Key routes: `/` (Builder estimate app) · `/login` (emailed code or link) ·
 Project ref `iufrjvftpgbpmqihfbsx`. Migrations live in `supabase/migrations/` and
 are **not** auto-applied.
 
-- Applied so far: `0001_identity` → `0009_quote_acceptance` (all live).
-  **`0010_materials_markup` and `0011_price_book` are NOT yet applied** — see §6a.
+- Applied so far: `0001_identity` → `0013_scope_notes` (all live). The price-book
+  seed has been run, and the shed-door task corrected to $175.
 - `supabase/seed/` holds tenant data, not schema. It is deliberately outside
   `migrations/`: `supabase db reset` must not invent one business's prices.
 - `0006_builder_rates` added the Builder rate card to `builders`
@@ -184,24 +174,32 @@ invoice that cannot add tax is not a finished invoice. Both are Stage 6/7.
 
 ## 6a. Open work, in priority order
 
-1. **Apply migrations `0010` and `0011`, then run the price-book seed.**
-   `0010_materials_markup.sql` (tiered materials markup + `line_items.cost_cents`
-   + an updated `get_public_quote`) and `0011_price_book.sql` (`builder_tasks`).
-   Then `supabase/seed/price-book-no-worries.sql` **once** — it is tenant data,
-   not schema, and matches on `business_name`. Unlike `0009` there is no graceful
-   fallback for `0010`: without it, drafting breaks.
-2. **Redraft a real lead and check the number.** The whole pricing thread is
-   unverified against a live draft. Expect the Colleen shed door around
-   $150–$325, with replacement described in notes rather than priced.
-3. **Stripe deposit** (Stage 5b) — blocked on a decision from the Builder, not on
-   code. No longer hypothetical: 5 of 40 past invoices carry a prior payment, and
-   the Builder's own notes say *"50% deposit required before scheduling."*
-4. **Invoicing** (Stage 6/7) — see the note under §6 and the workflow in §6f.
-
-Everything through Stage 5 is on `main`. Rate card as of 2026-08-17: $85
-standard / $95 specialty / 30% markup on **labour** / $25 rounding, with **two
-floors** — $145 service call, or $125 for jobs of 1 hr labour or less (`0007`).
-Materials carry their own bracketed markup (`0010`), not the labour margin.
+1. **Decide the prep-&-paint question** (§0). One line of prompt, but it needs
+   the Builder's word, not a guess.
+2. **Invoicing + sales tax** (Stage 6/7). Nothing in the schema — `grep -rn
+   invoice supabase/migrations/` returns nothing — and no tax handling at all.
+   No Worries works MD, DC and VA; two of the 40 invoices apply tax at 6.0% and
+   6.3%. **Next invoice number is 799.** An invoice that cannot add tax is not a
+   finished invoice, and this is now the largest missing piece of the money loop.
+3. **Stripe deposit** (Stage 5b) — blocked on a Builder decision, not on code.
+   5 of 40 past invoices carry a prior payment and the Builder's own notes say
+   *"50% deposit required before scheduling."*
+4. **Confirm the job minimum.** One floor now, read from
+   `builders.service_call_min_cents`. The rate card says $145, but invoice #753
+   was a complete job at $65 — so either the floor is wrong or #753 was an
+   exception. `small_job_min_cents`, `small_job_max_hours` and `round_to_cents`
+   still exist on the table and are still written by settings, but no longer
+   shape any price.
+5. **Price book UI + write-back.** 24 tasks were seeded by hand from invoices.
+   There is no screen to add, edit or retire one, and an accepted quote does not
+   feed its prices back. `builder_tasks.times_used` and `last_used_at` exist and
+   `last_used_at` is maintained; `times_used` is never incremented.
+6. **The legacy `/` route.** Still the old hourly engine with a margin slider and
+   an ESTIMATE/INVOICE toggle — no price book, no floors, flat 30% on materials.
+   It produced the $514 and $253 drafts that cost two rounds of diagnosis this
+   session. Three options: point it at the same engine, keep patching it, or
+   retire it for a marketing landing page. It also holds all ~19 lint errors.
+7. **Delete the stale remote branches.** ~35 of them, all merged or superseded.
 
 ## 6b. Hosts and domains
 
@@ -331,6 +329,38 @@ The rule of thumb this produced: **anything the Builder would call a policy —
 minimums, rounding, markup — belongs in `applyRateCardFloor`, not in the
 prompt.** The model decides how long work takes and what parts it needs. It
 does not decide what anything is worth.
+
+### The shed door, and the second half of that rule (2026-09-14/15)
+
+The table above stops at $125 because the TV mount was a job with no book entry.
+The shed door was the harder case, and it ran $942.50 → $514 → $203.00 → $175.00
+against an invoice the customer paid at $175.
+
+| Wrong | Why |
+|---|---|
+| $942.50 | Priced a replacement door nobody asked for — a SCOPE error, not arithmetic |
+| $514 | Legacy `/` route: no price book, no floors, flat 30% on materials |
+| $253 / $203 | The book price was marked up 30%, rounded to a $25 increment, then backsolved past its own target to a whole dollar |
+| **$175.00** | The book price, billed as written |
+
+What the arithmetic fixes did NOT catch, and what #51 was built for: the same
+invoice billed that door as **two** tasks, rehang $175 + prep & paint $175. Four
+drafts in a row priced one and stopped, including the one drafted immediately
+after a prompt bullet was added telling it to cover the whole job.
+
+So the rule has a second half:
+
+> Policy belongs in code. And **a prompt cannot enforce anything the output does
+> not have to state** — an omission the schema never asks about costs the model
+> nothing, because silence and a considered decision produce identical JSON.
+
+`considered_tasks` is the shape of that fix: the model must name every book task
+it left out and say why, so a wrong call becomes a sentence on the Builder's
+screen instead of a gap between $175 and $350.
+
+The corollary, learned the same night: **a price taken off a paid invoice is a
+FINAL price, not a cost basis.** Every arithmetic bug in this session was some
+version of multiplying one a second time.
 
 ## 6f. The invoice corpus, and what it proved
 
