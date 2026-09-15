@@ -10,6 +10,7 @@ import {
   createLead,
   decodePhotos,
 } from '@/lib/leads/create';
+import { clientIpFrom } from '@/lib/leads/client-ip';
 
 // Vision and estimate calls routinely run past a minute on real photo sets, and
 // this platform allows 300s. At 60 the invocation was killed mid-flight: the
@@ -77,6 +78,9 @@ export async function POST(req: NextRequest) {
     phone,
     photos: decoded.photos,
     rateLimitPerHour: RATE_LIMIT_PER_HOUR,
+    // Caps by origin as well as by contact details. Without it, varying the
+    // email on each submission walks straight past the limit.
+    intakeIp: clientIpFrom(req.headers),
   });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
 
