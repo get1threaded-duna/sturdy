@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { applyPriceBook, formatPriceBook, getPriceBook, matchedTaskIds } from '@/lib/pricing/price-book';
+import { applyPriceBook, formatPriceBook, getPriceBook, leakedTaskNames, matchedTaskIds } from '@/lib/pricing/price-book';
 import { markedUpUnitCostCents, parseBands, type MarkupBand } from '@/lib/pricing/materials';
 
 // Stage 3 — draft estimate. Maps a lead's Stage 2 analysis into line items,
@@ -569,7 +569,28 @@ PRICING RULES
 
 SUMMARY RULE: project_summary describes ONLY the work — scope, location, materials. It is a line on a formal estimate, not a note to the customer. No pleasantries, no remarks about the client, no sales language.
 
-Put assumptions, exclusions, and anything needing on-site confirmation in notes.${
+NOTES RULE — THE CUSTOMER READS THIS. notes is printed on the quote the
+homeowner opens. Put assumptions, exclusions, and anything needing on-site
+confirmation there, in the voice of a contractor writing to a client.
+
+Two things must never appear in notes:
+
+  1. THE PRICE BOOK AS A BOOK. Never name a task as a catalogue entry, and
+     never reveal the pricing logic behind it. No "ceiling", no "comparable",
+     no "task", no "price book", no reference to what this contractor charges
+     for other jobs. A customer must not be able to read this quote and
+     reconstruct the contractor's rate sheet.
+  2. ANYTHING YOU PUT IN considered_tasks. Work you decided against is the
+     contractor's reasoning, and it goes in that field alone. Naming a price
+     for work the customer is NOT being charged for reads as a charge, and
+     invites them to negotiate against a number that was never on offer.
+
+A contingency IS allowed, and is good practice — say plainly what would change
+the price and roughly what it would add: "If the frame behind the siding turns
+out to be rotted, repairing it would add around $325." That is a warning about
+this job. "Door Frame / Jamb Repair ($325)" is a line from a rate sheet, and
+"priced similarly to the $400 pre-hung door ceiling" is internal pricing
+policy. Write the first; never the second.${
     overriding
       ? `
 
@@ -659,11 +680,20 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   const excluded = draft.considered_tasks
     .map(c => ({ task: bookNames.get(c.task_ref.trim().toLowerCase()), reason: c.reason }))
     .filter((c): c is { task: (typeof priceBook)[number]; reason: string } => c.task != null);
-  const scope_notes = excluded.length
-    ? excluded
-        .map(c => `${c.task.name} ($${dollars(c.task.price_cents)}) — ${c.reason}`)
-        .join('\n')
-    : null;
+  // A leak into `notes` is worth interrupting the Builder for: that text is
+  // printed on the customer's quote, and once sent it cannot be recalled. The
+  // warning goes first, above the exclusions, because it is the only line here
+  // that needs acting on before pressing Send.
+  const leaked = leakedTaskNames(notes, priceBook, draft.line_items.map(i => i.task_ref));
+  const scopeRows = excluded.map(
+    c => `${c.task.name} ($${dollars(c.task.price_cents)}) — ${c.reason}`
+  );
+  if (leaked.length > 0) {
+    scopeRows.unshift(
+      `⚠ The customer-facing notes name ${leaked.join(', ')} — work this quote does not charge for. Edit the notes before sending; a price the customer isn't buying invites them to negotiate against it.`
+    );
+  }
+  const scope_notes = scopeRows.length ? scopeRows.join('\n') : null;
 
   const { data: estimate, error: estErr } = await supabase
     .from('estimates')
