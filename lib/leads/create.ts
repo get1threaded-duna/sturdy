@@ -87,9 +87,47 @@ export async function createLead(input: {
   phone: string;
   photos: DecodedPhoto[];
   rateLimitPerHour: number | null;
+  /**
+   * Origin address of an anonymous submission, or null when it could not be
+   * determined. Null for the Builder path. See lib/leads/client-ip.ts.
+   */
+  intakeIp?: string | null;
 }): Promise<CreateLeadResult> {
   const { builderId, category, note, name, email, phone, photos } = input;
+  const intakeIp = input.intakeIp ?? null;
   const supabase = createAdminClient();
+
+  // Cap by ORIGIN first, before anything is written.
+  //
+  // The per-client cap below only engages once an existing client matched on
+  // email or phone — so a submitter who varies the email creates a new client
+  // every time and never meets it. That is the whole bypass: `/p/<slug>` is
+  // public by design, and each accepted lead costs the Builder photo storage
+  // and an Anthropic vision call.
+  //
+  // Checked ahead of the client lookup so a throttled submission does not even
+  // leave a `clients` row behind.
+  if (intakeIp && input.rateLimitPerHour !== null) {
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    const { count, error } = await supabase
+      .from('leads')
+      .select('id', { count: 'exact', head: true })
+      .eq('builder_id', builderId)
+      .eq('intake_ip', intakeIp)
+      .gte('created_at', since);
+    // A limiter that cannot read its own counter must not reject real work.
+    // Fail OPEN and say so: a missed lead is a lost job, an extra lead is a
+    // few cents.
+    if (error) {
+      console.error('createLead: IP rate-limit check failed, allowing:', error.message);
+    } else if ((count ?? 0) >= input.rateLimitPerHour) {
+      return {
+        ok: false,
+        status: 429,
+        error: 'You’ve sent several requests already — we’ll be in touch shortly.',
+      };
+    }
+  }
 
   // Reuse an existing client for this Builder when the contact matches, so a
   // repeat customer doesn't fragment into duplicate records.
@@ -150,6 +188,7 @@ export async function createLead(input: {
       category,
       note: note || null,
       status: 'new',
+      intake_ip: intakeIp,
     })
     .select('id')
     .single();
