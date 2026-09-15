@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatMoney, generateQuoteSlug, quoteHash, quoteTotalCents } from '@/lib/quotes';
+import { readdirSync, readFileSync } from 'fs';
 
 // The slug is the only credential on the quote page — no login stands between a
 // URL and a customer's pricing. Everything about it has to be unguessable.
@@ -129,5 +130,36 @@ describe('formatMoney', () => {
 
   it('groups thousands, so a big number stays readable', () => {
     expect(formatMoney(1234567)).toBe('$12,345.67');
+  });
+});
+
+// scope_notes is the contractor's reasoning about work they chose NOT to quote
+// — "Door Frame / Jamb Repair ($325) — no rot visible". A homeowner reading
+// that sees a price for something they are not being charged for. It is
+// Builder-only, and the guard is that get_public_quote names its fields
+// explicitly. This test fails the moment someone widens that list.
+describe('the public quote never exposes builder-only scope reasoning', () => {
+  const migrations = readdirSync('supabase/migrations').sort();
+
+  it('no migration adds scope_notes to get_public_quote', () => {
+    for (const file of migrations) {
+      const sql = readFileSync(`supabase/migrations/${file}`, 'utf8');
+      const fn = sql.slice(sql.indexOf('function public.get_public_quote'));
+      if (!sql.includes('function public.get_public_quote')) continue;
+      expect(fn, `${file} leaks scope_notes through get_public_quote`).not.toMatch(
+        /'scope_notes'|e\.scope_notes/
+      );
+    }
+  });
+
+  it('the latest definition still selects an explicit field list', () => {
+    // A `select e.*` or `to_jsonb(e)` would leak every future column too.
+    const withFn = migrations.filter(f =>
+      readFileSync(`supabase/migrations/${f}`, 'utf8').includes('function public.get_public_quote')
+    );
+    expect(withFn.length).toBeGreaterThan(0);
+    const latest = readFileSync(`supabase/migrations/${withFn[withFn.length - 1]}`, 'utf8');
+    expect(latest).toMatch(/'estimate', jsonb_build_object/);
+    expect(latest).not.toMatch(/to_jsonb\(\s*e\s*\)|select\s+e\.\*/);
   });
 });

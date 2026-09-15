@@ -76,6 +76,8 @@ export type LeadEstimate = {
   id: string;
   project_summary: string | null;
   notes: string | null;
+  /** Builder-only: tasks the estimator considered and excluded. Never on the quote. */
+  scope_notes: string | null;
   markup_pct: number;
   status: string;
   created_at: string;
@@ -281,7 +283,7 @@ async function getLeadEstimate(leadId: string): Promise<LeadEstimate | null> {
 
   const { data: estimate, error } = await supabase
     .from('estimates')
-    .select('id, project_summary, notes, markup_pct, status, created_at')
+    .select('id, project_summary, notes, scope_notes, markup_pct, status, created_at')
     .eq('lead_id', leadId)
     .order('created_at', { ascending: false })
     .limit(1)
