@@ -150,3 +150,81 @@ describe('what the invoice does NOT decide', () => {
     expect(invoiceLinesFromEstimate([], MARKUP)).toEqual([]);
   });
 });
+
+// The first real invoice this app ever produced, #1, read:
+//
+//   Attach and secure 40 inch TV to existing wall mount …      $97.24
+//   Small job minimum ($125.00) — under 1 hr of labour         $27.76
+//   Total                                                     $125.00
+//
+// Correct to the cent, and it tells the homeowner in writing that $97.24 of
+// work was padded by $27.76 to reach a number the contractor wanted. The
+// minimum is legitimate — it covers rolling a truck. Showing the customer the
+// mechanism is what is wrong.
+describe('a floor or rounding line never reaches the customer', () => {
+  const adjustment = (description: string, dollars: number): EstimateLine => ({
+    category: 'labor',
+    description,
+    quantity: 1,
+    unit: 'job',
+    unit_cost_cents: $(dollars),
+    at_customer_price: true,
+  });
+
+  it('folds the minimum into the work, exactly as invoice #1 should have read', () => {
+    const items = [hourly('Attach and secure 40 inch TV to existing wall mount', 0.88, 85),
+      adjustment('Small job minimum ($125.00) — under 1 hr of labour', 27.76)];
+    const lines = invoiceLinesFromEstimate(items, MARKUP);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0].description).toMatch(/^Attach and secure 40 inch TV/);
+    expect(lines[0].unit_cost_cents).toBe($(125));
+  });
+
+  it('moves no money — the total is identical either way', () => {
+    const items = [hourly('Work', 0.88, 85),
+      adjustment('Small job minimum ($125.00) — under 1 hr of labour', 27.76)];
+    expect(invoiceSubtotalCents(invoiceLinesFromEstimate(items, MARKUP))).toBe(
+      estimateTotalCents(items, MARKUP)
+    );
+  });
+
+  it.each([
+    'Job minimum ($145.00)',
+    'Small job minimum ($125.00) — under 1 hr of labour',
+    'Service call minimum ($145.00)',
+    'Minimum charge adjustment',
+    'Rounded to the nearest booking increment',
+  ])('recognises %s, including the wordings #49 retired', description => {
+    // Those two still exist in estimates already written. A flag would be
+    // cleaner for new rows and would silently miss every historical one.
+    const items = [hourly('Work', 2, 85), adjustment(description, 10)];
+    const lines = invoiceLinesFromEstimate(items, MARKUP);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].description).toBe('Work');
+  });
+
+  it('adds it to the largest piece of work, not the first', () => {
+    const items = [book('Small job', 50), book('Main job', 300), adjustment('Job minimum ($400.00)', 50)];
+    const lines = invoiceLinesFromEstimate(items, MARKUP);
+    expect(lines.map(l => l.description)).toEqual(['Small job', 'Main job']);
+    expect(lines.map(l => l.unit_cost_cents)).toEqual([$(50), $(350)]);
+  });
+
+  it('renumbers positions after folding, leaving no gap', () => {
+    const items = [hourly('Work', 2, 85), adjustment('Job minimum ($145.00)', 10), book('Extra', 40)];
+    expect(invoiceLinesFromEstimate(items, MARKUP).map(l => l.position)).toEqual([0, 1]);
+  });
+
+  it('leaves a normal invoice untouched', () => {
+    const items = [book('Drywall', 575), book('Gutter', 125)];
+    expect(invoiceLinesFromEstimate(items, MARKUP)).toHaveLength(2);
+  });
+
+  it('keeps an adjustment-only estimate rather than billing nothing', () => {
+    // Should not happen — a floor is only added alongside work — but an empty
+    // invoice is worse than an awkward label.
+    const items = [adjustment('Job minimum ($145.00)', 145)];
+    expect(invoiceLinesFromEstimate(items, MARKUP)).toHaveLength(1);
+  });
+});
