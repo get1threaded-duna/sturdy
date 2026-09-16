@@ -51,6 +51,25 @@ export type LeadDetail = {
   } | null;
   estimate: LeadEstimate | null;
   quote: LeadQuote | null;
+  invoice: LeadInvoice | null;
+};
+
+/**
+ * The invoice raised for this job, if any. Stage 6.
+ *
+ * Read by estimate rather than by quote, because that is the id getLead already
+ * has, and invoices.estimate_id is set at creation. Null before anyone has
+ * pressed Invoice — which is most leads, most of the time.
+ */
+export type LeadInvoice = {
+  id: string;
+  number: number;
+  status: string;
+  public_slug: string | null;
+  total_cents: number;
+  amount_paid_cents: number;
+  issued_at: string | null;
+  paid_at: string | null;
 };
 
 /**
@@ -61,6 +80,7 @@ export type LeadDetail = {
  * point of offering the customer somewhere to speak is that the Builder hears it.
  */
 export type LeadQuote = {
+  id: string;
   status: string;
   public_slug: string;
   viewed_count: number;
@@ -232,6 +252,11 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
   };
 
   const estimate = await getLeadEstimate(id);
+  // Both hang off the estimate and neither depends on the other, so they go
+  // together rather than one after the other on the page's critical path.
+  const [quote, invoice] = estimate
+    ? await Promise.all([getEstimateQuote(estimate.id), getLeadInvoice(estimate.id)])
+    : [null, null];
 
   return {
     id: l.id,
@@ -243,7 +268,8 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
     photos,
     analysis: (analysis as LeadDetail['analysis']) ?? null,
     estimate,
-    quote: estimate ? await getEstimateQuote(estimate.id) : null,
+    quote,
+    invoice,
   };
 }
 
@@ -255,7 +281,7 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
 async function getEstimateQuote(estimateId: string): Promise<LeadQuote | null> {
   const supabase = await createClient();
   const columns =
-    'status, public_slug, viewed_count, expires_at, accepted_at, acceptance_sig_name, photo_consent';
+    'id, status, public_slug, viewed_count, expires_at, accepted_at, acceptance_sig_name, photo_consent';
 
   const { data, error } = await supabase
     .from('quotes')
@@ -306,6 +332,29 @@ async function getLeadEstimate(leadId: string): Promise<LeadEstimate | null> {
       0
     ),
   };
+}
+
+/**
+ * The invoice for this estimate, if one has been raised. RLS scopes it.
+ *
+ * Never allowed to fail the page: an invoice that cannot be read is a missing
+ * button, whereas a thrown error is a lead the Builder cannot open at all. The
+ * table also post-dates most estimates, so "no row" is the normal answer.
+ */
+async function getLeadInvoice(estimateId: string): Promise<LeadInvoice | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('id, number, status, public_slug, total_cents, amount_paid_cents, issued_at, paid_at')
+    .eq('estimate_id', estimateId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    console.error('getLeadInvoice failed:', error.message);
+    return null;
+  }
+  return (data as LeadInvoice | null) ?? null;
 }
 
 /** Mint short-lived signed URLs. Only ever called with RLS-verified paths. */
