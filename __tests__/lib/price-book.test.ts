@@ -26,7 +26,6 @@ const task = (over: Partial<BuilderTask> = {}): BuilderTask => ({
   ...over,
 });
 
-const MARKUP = 30;
 
 const line = (
   over: Partial<{
