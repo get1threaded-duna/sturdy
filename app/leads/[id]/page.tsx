@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getBuilderContext } from '@/lib/subscription';
 import { getLead } from '@/lib/leads';
 import type { BuilderContext } from '@/lib/subscription';
-import type { LeadDetail, LeadQuote } from '@/lib/leads';
+import type { LeadDetail, LeadInvoice, LeadQuote } from '@/lib/leads';
 import { MissingEnvError } from '@/lib/supabase/env';
 import ConfigError from '../ConfigError';
 import AccountNotLinked from '../AccountNotLinked';
@@ -13,6 +13,7 @@ import { AnalysisPoller } from './AnalysisPoller';
 import { SendQuoteButton } from './SendQuoteButton';
 import { estimateTotalCents, markupApplies } from '@/lib/pricing/total';
 import { QuoteLink } from './QuoteLink';
+import { InvoiceJob } from './InvoiceJob';
 
 // Lead detail — the full intake in one card: photos, category, note, contact.
 // This is also the surface Stage 2's analysis and Stage 3's draft estimate will
@@ -241,7 +242,11 @@ export default async function LeadDetailPage({
                   </div>
                 )}
                 {lead.quote ? (
-                  <QuoteStatus quote={lead.quote} builderSlug={context.builder.slug} />
+                  <QuoteStatus
+                    quote={lead.quote}
+                    invoice={lead.invoice}
+                    builderSlug={context.builder.slug}
+                  />
                 ) : (
                   <>
                     <p style={{ fontSize: 11, color: C.faint, margin: '12px 0 0' }}>
@@ -284,7 +289,15 @@ export default async function LeadDetailPage({
  * to appear here, loudly: a customer who asked for something different and got
  * silence is a lost job.
  */
-function QuoteStatus({ quote, builderSlug }: { quote: LeadQuote; builderSlug: string }) {
+function QuoteStatus({
+  quote,
+  invoice,
+  builderSlug,
+}: {
+  quote: LeadQuote;
+  invoice: LeadInvoice | null;
+  builderSlug: string;
+}) {
   const accepted = Boolean(quote.accepted_at);
   const expired = !accepted && quote.expires_at ? new Date(quote.expires_at) <= new Date() : false;
 
@@ -335,6 +348,12 @@ function QuoteStatus({ quote, builderSlug }: { quote: LeadQuote; builderSlug: st
         <p style={{ fontSize: 11, color: C.faint, margin: '8px 0 0' }}>
           Holds until {new Date(quote.expires_at).toLocaleDateString()}.
         </p>
+      )}
+
+      {/* Only once the customer has agreed. Billing for work nobody accepted is
+          the one thing this feature must not put a button on. */}
+      {accepted && (
+        <InvoiceJob quoteId={quote.id} invoice={invoice} builderSlug={builderSlug} />
       )}
     </div>
   );
