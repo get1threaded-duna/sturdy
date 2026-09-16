@@ -8,8 +8,6 @@ import { estimateTotalCents } from '@/lib/pricing/total';
 
 const MARKUP = 30;
 const MIN = 14500; // $145
-const ROUND = 2500; // $25
-const SMALL_MIN = 12500; // $125 — an hour or less
 
 function clips(cents: number): DraftLineItem {
   return { category: 'materials', description: 'Cable clips', quantity: 1, unit: 'kit', unit_cost_cents: cents };

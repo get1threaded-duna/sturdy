@@ -163,3 +163,41 @@ describe('the public quote never exposes builder-only scope reasoning', () => {
     expect(latest).not.toMatch(/to_jsonb\(\s*e\s*\)|select\s+e\.\*/);
   });
 });
+
+// An invoice is created as a DRAFT the Builder reviews. A draft becoming
+// readable because somebody guessed a URL would put a number in front of a
+// customer the Builder never agreed to send — the same liability the quote path
+// exists to prevent, on a document that says "pay this".
+describe('the public invoice page can only ever see a sent invoice', () => {
+  const migrations = readdirSync('supabase/migrations').sort();
+  const withFn = migrations.filter(f =>
+    readFileSync(`supabase/migrations/${f}`, 'utf8').includes('function public.get_public_invoice')
+  );
+  const latest = () => readFileSync(`supabase/migrations/${withFn[withFn.length - 1]}`, 'utf8');
+
+  it('the function exists', () => {
+    expect(withFn.length).toBeGreaterThan(0);
+  });
+
+  it('filters on status, and to sent or paid only', () => {
+    const sql = latest();
+    expect(sql).toMatch(/i\.status\s+in\s*\(\s*'sent'\s*,\s*'paid'\s*\)/i);
+    expect(sql).not.toMatch(/'draft'/);
+    expect(sql).not.toMatch(/'void'/);
+  });
+
+  it('names its returned fields explicitly', () => {
+    // `to_jsonb(i)` would leak every column this table ever gains.
+    const sql = latest();
+    expect(sql).toMatch(/'invoice', jsonb_build_object/);
+    expect(sql).not.toMatch(/to_jsonb\(\s*i\s*\)|select\s+i\.\*/);
+  });
+
+  it('never returns the slug or internal ids to the page', () => {
+    // The slug is the credential; echoing it into the body is how it ends up in
+    // a screenshot or a shared DOM. The page already knows it — it is the URL.
+    const fn = latest().slice(latest().indexOf('function public.get_public_invoice'));
+    expect(fn).not.toMatch(/'public_slug'/);
+    expect(fn).not.toMatch(/'builder_id'/);
+  });
+});
