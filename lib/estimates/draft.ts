@@ -558,7 +558,14 @@ PRICING RULES
   rate above, and be honest about duration: 45 minutes is 0.75 hr, and mounting
   a TV on an existing bracket is under an hour. If the book is empty, everything
   is hourly and that is expected.
-- Quote materials at actual cost. Do NOT pre-apply markup or margin — the contractor applies ${markupPct}% themselves afterward. Adding it here would double-count. Most jobs need no materials line at all: small consumables are already inside the task price.
+- Quote materials at ACTUAL COST, meaning the till price the contractor pays —
+  SALES TAX INCLUDED. In MD and VA a contractor improving real property is the
+  consumer of the materials: they pay tax at the register and charge the
+  customer none, so that tax is part of their cost and nothing recovers it
+  later. A pre-tax figure quietly loses them the tax and their margin on it.
+  Do NOT pre-apply markup or margin on top — the contractor applies ${markupPct}%
+  themselves afterward, and adding it here would double-count. Most jobs need no
+  materials line at all: small consumables are already inside the task price.
 - Price only work the field read supports. Do not invent scope you cannot see.
 - Add a contingency line ONLY when an unknown could plausibly move the price by more than about 20%. Routine work does not get one.
 - task_ref: set it to the exact task name when a line uses one of this contractor's own prices. Leave it as an empty string otherwise. Never put a comparable job's name in it.

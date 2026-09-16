@@ -33,6 +33,24 @@ export type MarkupBand = {
 };
 
 /** The Builder's ladder: 15% under $100, 12% to $500, 10% beyond. */
+/**
+ * COST HERE MEANS THE TILL PRICE, SALES TAX INCLUDED.
+ *
+ * In MD and VA a contractor improving real property is the CONSUMER of the
+ * materials: they pay sales tax at the register and charge the homeowner none,
+ * so no invoice line ever recovers it. That tax is simply part of what the
+ * materials cost, and the markup below has to be applied to a number that
+ * includes it.
+ *
+ * Enter $100 for trim that rang up at $106 and the Builder eats the $6 AND the
+ * margin on it — about 6% off every materials line, invisibly. The estimator's
+ * prompt says the same thing in the same words, because the number arrives from
+ * there.
+ *
+ * (DC is less settled and taxes a wider set of services. An invoice that does
+ * need to charge tax carries it per line — see migration 0017 — rather than
+ * being handled here.)
+ */
 export const DEFAULT_MATERIALS_BANDS: MarkupBand[] = [
   { upToCents: 10_000, pct: 15 },
   { upToCents: 50_000, pct: 12 },
