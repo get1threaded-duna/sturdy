@@ -545,6 +545,15 @@ PRICING RULES
   normally means repairing it and then finishing it: a door that is rehung is
   often also bare wood that needs priming and painting; a wall that is patched
   is also a wall that needs sanding and paint.
+- "THE CUSTOMER DID NOT ASK FOR IT" IS NOT A REASON TO LEAVE FINISHING WORK OUT.
+  A homeowner asks for the problem solved, not for a list of trades. They say
+  "the door won't close"; they do not say "rehang it, then prime and paint the
+  bare wood". Deciding what solving it takes is the contractor's job, which is
+  why they are being paid. This contractor quotes the finishing work, and the
+  customer declines it if they do not want it — declining is their choice to
+  make, and they cannot make it on a line nobody showed them.
+  Exclude finishing ONLY when the read shows it is not needed: the surface is
+  already painted and sound, or the item is not one that gets finished at all.
 - ACCOUNT FOR EVERY TASK YOU DID NOT PRICE. Walk the price book above and find
   every task that could plausibly apply to this job. Price the ones the work
   needs. For each of the rest, put an entry in considered_tasks naming the task
