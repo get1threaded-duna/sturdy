@@ -1,3 +1,5 @@
+import { after } from 'next/server';
+import { syncLeadForQuoteSlug } from '@/lib/airtable/sync';
 import { NextResponse, type NextRequest } from 'next/server';
 import { acceptQuote, getPublicQuote, quoteHash } from '@/lib/quotes';
 
@@ -44,6 +46,10 @@ export async function POST(
     ip: clientIp(request),
   });
   if (!result.ok) return NextResponse.json({ error: result.error ?? 'Could not accept.' }, { status: 409 });
+
+  // Won. After the response — the customer has just signed and is waiting on a
+  // confirmation, not on a third-party dashboard. Never throws; see sync.ts.
+  after(() => syncLeadForQuoteSlug(builderSlug, quoteSlug));
 
   return NextResponse.json({ ok: true });
 }

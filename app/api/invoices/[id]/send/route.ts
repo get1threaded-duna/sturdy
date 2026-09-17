@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getCurrentBuilder } from '@/lib/subscription';
+import { after } from 'next/server';
 import { sendInvoice } from '@/lib/invoices/public';
+import { syncInvoiceToAirtable } from '@/lib/airtable/sync';
 
 // Stage 6 — publish an invoice and hand back its link.
 //
@@ -19,6 +21,9 @@ export async function POST(_request: Request, context: RouteContext<'/api/invoic
   const { id } = await context.params;
   const result = await sendInvoice(id);
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+
+  // After the response: the Builder is waiting on a link, not on Airtable.
+  after(() => syncInvoiceToAirtable(id));
 
   return NextResponse.json({
     ok: true,
