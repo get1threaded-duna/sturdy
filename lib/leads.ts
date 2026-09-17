@@ -337,6 +337,13 @@ async function getLeadEstimate(leadId: string): Promise<LeadEstimate | null> {
 /**
  * The invoice for this estimate, if one has been raised. RLS scopes it.
  *
+ * VOID INVOICES ARE NOT RETURNED. A voided invoice is a cancelled document,
+ * not this lead's current one, and treating it as current is a dead end: the
+ * page stops offering "Raise invoice" because an invoice exists, and stops
+ * offering "Send" because that dead one already carries a slug. The Builder
+ * can then never bill the job again. Found the first time invoice #1 was
+ * voided.
+ *
  * Never allowed to fail the page: an invoice that cannot be read is a missing
  * button, whereas a thrown error is a lead the Builder cannot open at all. The
  * table also post-dates most estimates, so "no row" is the normal answer.
@@ -347,6 +354,7 @@ async function getLeadInvoice(estimateId: string): Promise<LeadInvoice | null> {
     .from('invoices')
     .select('id, number, status, public_slug, total_cents, amount_paid_cents, issued_at, paid_at')
     .eq('estimate_id', estimateId)
+    .neq('status', 'void')
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();

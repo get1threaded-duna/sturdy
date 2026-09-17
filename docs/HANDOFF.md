@@ -3,7 +3,7 @@
 Everything needed to continue this work from Claude Code CLI, another machine,
 claude.ai, Cursor, or a fresh session. Nothing here lives only in chat history.
 
-## 0. Resume here — live state, 2026-09-15
+## 0. Resume here — live state, 2026-09-17
 
 Everything below this section is durable reference. THIS section is the
 short-lived "what was I in the middle of", and it is the only part that goes
@@ -11,21 +11,15 @@ stale. Fix it or delete it when the work below is done.
 
 ### Nothing is in flight
 
-The domain swap is finished (§6b). Migrations `0010`–`0013` are applied. The
-price book is seeded and corrected. `main` is at `ea809ca` and deployed.
+No open PRs. Migrations `0010`–`0018` applied. Price book seeded and corrected.
+`main` at `5e21d90`, deployed.
 
-### The one thing awaiting a verdict
+### The money loop now closes
 
-**Redraft the Colleen shed door and read the notes.** PR #52 shipped minutes
-before this was written and has not been seen in a live draft. What to check:
+Quote, accept, invoice, send, mark paid. Stages 1-6 work end to end, and the
+invoice half was exercised against the real database on 2026-09-16.
 
-- The contingency should read like a warning about that job — "if the frame
-  behind the siding turns out to be rotted, repairing it would add around
-  $325" — and NOT name a task off the rate sheet.
-- Prep & paint should appear **once**, in the builder-only section, not in both.
-- A `⚠` line at the top of "Not priced · only you see this" means the prompt
-  did not hold and `leakedTaskNames()` caught it. That is the backstop working,
-  not a failure — but it means the prompt needs another pass.
+Only the mark-paid path has never run for real. Everything before it has.
 
 ### The open judgement call, which is the Builder's and not the code's
 
@@ -33,40 +27,72 @@ Invoice #798 billed the shed door as **two** tasks: rehang $175 + prep & paint
 $175 = $350. The estimator prices the rehang alone and explains in
 `considered_tasks` that paint was not requested. That reasoning is defensible
 and it is now visible. **If the Builder would have quoted paint anyway**, the
-model is reading "not requested" too strictly and the prompt should tell it
-that restoring something to working order normally includes finishing it.
-That is a one-line prompt change, and it should be made on the Builder's word
-rather than guessed at.
+model reads "not requested" too strictly, and the prompt should say that
+restoring something to working order normally includes finishing it. One line,
+and it waits on his word rather than a guess.
 
-### What shipped 2026-09-14/15
+### What shipped 2026-09-14 to 09-17
 
-Four PRs, all merged and deployed. The thread: a $942.50 estimate for a job the
-Builder invoiced at $175.
+Sixteen PRs. Three threads.
 
-- **#49 Price by task, not by the hour.** The engine was built hourly-first with
-  the price book bolted on as an override; #798 shows this business bills four
-  task lines whose plain sum IS the total. Book price now always wins, one job
-  minimum replaces two floors, $25 rounding and the whole-dollar backsolve are
-  deleted. Migration `0012` (`line_items.at_customer_price`, `task_ref`).
-- **#50 Stop claiming a markup that was not applied.** The total read
-  "incl. 30% on labour" on a quote where nothing was marked up.
-- **#51 Make leaving work out cost something.** `considered_tasks` is a required
-  schema field. Migration `0013` (`estimates.scope_notes`, builder-only).
-- **#52 Keep the price book out of the customer's quote.** Notes were naming
-  rate-sheet entries and prices for work nobody was buying.
+**Pricing (#49-#53).** A $942.50 estimate for a job the Builder invoiced at
+$175. The engine was hourly-first with the price book bolted on as an override;
+#798 shows this business bills task lines whose plain sum IS the total. Book
+price now always wins. One job minimum replaced two floors; $25 rounding and the
+whole-dollar backsolve are gone. `considered_tasks` (`0013`) makes the model
+name every book task it left out and say why. Notes stopped leaking rate-sheet
+entries to customers.
 
-### Three lessons worth not relearning
+**Security (#55-#57), all found auditing an abandoned branch.**
+
+- **#55 is the one that mattered.** RLS is ROW-level, not COLUMN-level.
+  `builders_update_own` let any signed-in Builder `PATCH` their own row and set
+  `plan = 'business'` — a paid tier, free, via the documented API with the
+  public anon key. `0014` revokes the blanket UPDATE and re-grants column by
+  column.
+- **#56** the Stripe webhook had no ordering guard and swallowed its own write
+  errors while returning 200, so a failed plan update retried never and logged
+  nothing. `0015` adds an event ledger and `builders.billing_event_at`.
+- **#57** anonymous intake capped per CLIENT record, and only when an existing
+  client matched — so varying the email walked straight past it. `0016` adds
+  `leads.intake_ip`.
+
+**Invoicing, Stage 6 (#58-#61, #63-#64).** `0017` invoices + line items +
+per-builder numbering; `0018` the public read. An invoice is a SNAPSHOT: lines
+are copied at issue time so an issued bill cannot move when a price book
+changes, and no margin is ever applied to them.
+
+### Five lessons worth not relearning
 
 1. **A prompt rule cannot enforce anything the output does not have to say.**
    #49 added "cover the whole job" and the very next draft ignored it. An
    omission cost the model nothing — silence and a decision produced identical
    JSON. #51 worked because it made the model write the decision down.
 2. **A price off a paid invoice is a FINAL price, never a cost basis.** Every
-   arithmetic bug this session was some version of multiplying one again.
-3. **Check what is deployed before diagnosing behaviour.** Two rounds were spent
-   on a draft produced by unmerged code and an unreseeded book. The tell is
-   cheap: if "Rounded to the nearest booking increment" appears at all, the code
-   is older than #49.
+   arithmetic bug in the pricing thread was a version of multiplying one again.
+3. **Check what is deployed before diagnosing behaviour.** Two rounds went on a
+   draft produced by unmerged code against an unreseeded book.
+4. **Assert the parts, not only the total.** A mutant that marked up every
+   invoice line passed all 16 tests, because the cent-reconciliation absorbed
+   the error — a correct total over wrong lines. #798 would have printed the
+   door at $227.50 with the drywall cut to $432.50 to compensate.
+5. **Mutation-test anything that touches money.** It caught #4, and a guard
+   test that passed while reading ZERO rows because a `)` inside an SQL comment
+   closed its regex early. Both looked green.
+
+### Watch for these, they have each bitten once
+
+- **`git branch -r` reads stale local refs.** Prune first and do not silence it.
+  A squash-merged PR also leaves its branch a non-ancestor of `main`, so
+  `git branch --merged` reports nothing useful. Ask GitHub.
+- **Branch deletion returns 403 through the Claude Code proxy**, both
+  `git push --delete` and the REST endpoint. A human has to run it.
+- **Route types are generated at build time.** `tsc --noEmit` fails on a new
+  `app/api/.../route.ts` until `npm run build` has run once.
+- **Skills live in `.claude/skills/`, in the repo.** Remote sessions build
+  config from the checkout and the container, never from a local machine.
+  Synced skills sit under `~/.claude/skills/synced/<workspace-id>/`, one level
+  deeper than expected.
 
 ## 1. Get the code
 
@@ -123,8 +149,15 @@ Key routes: `/` (Builder estimate app) · `/login` (emailed code or link) ·
 Project ref `iufrjvftpgbpmqihfbsx`. Migrations live in `supabase/migrations/` and
 are **not** auto-applied.
 
-- Applied so far: `0001_identity` → `0013_scope_notes` (all live). The price-book
-  seed has been run, and the shed-door task corrected to $175.
+- Applied so far: `0001_identity` → `0018_public_invoice` (all live). The
+  price-book seed has been run, and the shed-door task corrected to $175.
+- **`builders` UPDATE is granted COLUMN BY COLUMN** since `0014`. Branding and
+  rate card are Builder-writable; `plan`, `subscription_status`,
+  `stripe_customer_id`, `stripe_connect_account_id` and `slug` are service-role
+  only. RLS is row-level and cannot protect them — see §0.
+- **Invoice numbering is per-builder**, allocated by `next_invoice_number()`.
+  `builders.next_invoice_number` is tenant data: No Worries starts at 799, and
+  it was set by hand AFTER invoice #1 escaped with the default of 1.
 - `supabase/seed/` holds tenant data, not schema. It is deliberately outside
   `migrations/`: `supabase db reset` must not invent one business's prices.
 - `0006_builder_rates` added the Builder rate card to `builders`
@@ -162,44 +195,59 @@ Phase 1 = Stages 1–5 (the money loop).
 | 3 · Draft estimate | **Done, and grounded in the Builder's real prices** — see §6e and §6f. A Builder can override the site-visit gate per lead ("Draft anyway"); the gate stops the model volunteering a price, not the licensed human. Floors, rounding and markup are enforced in `applyRateCardFloor`, not asked of the model. `POST /api/leads/[id]/estimate` (Builder-auth only) turns the Stage 2 read into line items priced off the Builder's rate card, falling back to regional defaults when unset. Writes `estimates` + `line_items` (integer cents) with `status='draft'` and flips the lead to `estimated`. **Nothing auto-sends** — there is no send path in this code. A `needs_visit` lead is refused, not guessed at. Rendered on `/leads/[id]`. |
 | 4 · Quote page | **Done.** Public `/p/[builderSlug]/j/[quoteSlug]`, no login, warm/light portal styling. Reads through `get_public_quote` (SECURITY DEFINER, migration `0008`) so the route holds no elevated credential; unknown/unsent/expired slugs are all a bare 404. `public_slug` is 16 CSPRNG bytes — the slug *is* the credential. Views are counted in `after()`. The Builder gate is `SendQuoteButton`: it confirms, then hands back a link to copy — Sturdy never messages a customer on a contractor's behalf. |
 | 5 · Acceptance | **Done, minus the deposit.** Typed-name signature + timestamp + IP, photo consent captured at acceptance (spec Stage 5/8), and an "ask for changes" path so a customer who wants something different doesn't just go silent. `accept_quote` (migration `0009`) locks the row with `FOR UPDATE`, so a double-tap accepts once and creates one job; it flips the lead to `accepted` and inserts the `jobs` row that Stages 6–10 hang off. The acceptance hash is computed **server-side** from the quote as the DB returns it — a browser-supplied hash would defeat the point of recording one. The Builder sees opened-count, signature, consent, and any change request on `/leads/[id]`. |
+| 6 · Invoice | **Done.** An accepted quote becomes an invoice (`POST /api/quotes/[id]/invoice`), which the Builder sends (`POST /api/invoices/[id]/send`) and later marks paid (`POST /api/invoices/[id]/payment`). Buttons live on `/leads/[id]` inside the accepted-quote block — billing for work nobody agreed to has no button at all. The customer reads it at `/p/[builderSlug]/i/[invoiceSlug]`, through `get_public_invoice` (SECURITY DEFINER), which returns only `sent` and `paid`: a draft is a 404. An invoice is a SNAPSHOT — lines copied at issue time, cent-exact against the accepted quote, and no margin ever applied to them. Floor and rounding lines are folded into the work so a customer never reads "Small job minimum". Payments are recorded as an ABSOLUTE total, never an increment, so a retry cannot bill twice. |
 | 5b · Stripe deposit | **Deliberately not built.** Needs Connect onboarding and a decision on how money is taken. Half-built payments are worse than none. |
 
 Pilot gate: **10 real No Worries jobs end-to-end** before opening to other Builders.
 
-Not built, and needed before a real invoice can leave Sturdy: **there is no
-invoice anywhere in the schema** (`grep -rn invoice supabase/migrations/` returns
-nothing), and **no sales tax handling at all**. No Worries works MD, DC and VA —
-three jurisdictions — and two of the 40 invoices apply tax at 6.0% and 6.3%. An
-invoice that cannot add tax is not a finished invoice. Both are Stage 6/7.
+**Sales tax is carried but never calculated**, and that is deliberate rather
+than unfinished. `invoices.tax_rate_bps` holds a rate in BASIS POINTS (6.3% is
+`630` — percent-as-integer cannot express a rate this Builder has charged), and
+`taxable` is per LINE, because labour and materials are the axis MD, DC and VA
+differ on. Everything defaults to zero.
+
+The Builder's decision, 2026-09-16: **keep the markup, charge no tax.** In MD
+and VA a contractor improving real property is the CONSUMER of the materials —
+they pay tax at the register and charge the homeowner none. 38 of his 40
+invoices carry no tax, consistent with exactly that. The two that do, at 6.0%
+and 6.3%, are probably tangible-property sales rather than real-property
+improvement. A DC job that genuinely owes tax sets a rate on that one invoice
+and flags the taxable lines; nothing else changes.
+
+The consequence that DOES cost money: **materials cost must be entered
+TAX-INCLUSIVE.** Enter $100 for trim that rang up at $106 and the markup earns
+$15 on a $106 outlay instead of $15.72 — about 8.5% against an intended 14.8%,
+invisibly, with nothing on the estimate that looks wrong. Said in the estimator
+prompt and in `lib/pricing/materials.ts`.
 
 ## 6a. Open work, in priority order
 
 1. **Decide the prep-&-paint question** (§0). One line of prompt, but it needs
    the Builder's word, not a guess.
-2. **Invoicing + sales tax** (Stage 6/7). Nothing in the schema — `grep -rn
-   invoice supabase/migrations/` returns nothing — and no tax handling at all.
-   No Worries works MD, DC and VA; two of the 40 invoices apply tax at 6.0% and
-   6.3%. **Next invoice number is 799.** An invoice that cannot add tax is not a
-   finished invoice, and this is now the largest missing piece of the money loop.
-3. **Stripe deposit** (Stage 5b) — blocked on a Builder decision, not on code.
+2. **Run mark-paid once for real.** Every other part of the invoice path has
+   been exercised against the live database; this one has not.
+3. **Partial payments have no input.** `POST /api/invoices/[id]/payment` accepts
+   any `amountPaidCents` and the customer page already renders "Already paid"
+   and "Balance due" rows, but the button records payment in full. A deposit
+   needs a field. Worth doing with Stage 5b rather than before it.
+4. **Stripe deposit** (Stage 5b) — blocked on a Builder decision, not on code.
    5 of 40 past invoices carry a prior payment and the Builder's own notes say
    *"50% deposit required before scheduling."*
-4. **Confirm the job minimum.** One floor now, read from
+5. **Confirm the job minimum.** One floor now, read from
    `builders.service_call_min_cents`. The rate card says $145, but invoice #753
    was a complete job at $65 — so either the floor is wrong or #753 was an
    exception. `small_job_min_cents`, `small_job_max_hours` and `round_to_cents`
    still exist on the table and are still written by settings, but no longer
    shape any price.
-5. **Price book UI + write-back.** 24 tasks were seeded by hand from invoices.
+6. **Price book UI + write-back.** 24 tasks were seeded by hand from invoices.
    There is no screen to add, edit or retire one, and an accepted quote does not
    feed its prices back. `builder_tasks.times_used` and `last_used_at` exist and
    `last_used_at` is maintained; `times_used` is never incremented.
-6. **The legacy `/` route.** Still the old hourly engine with a margin slider and
+7. **The legacy `/` route.** Still the old hourly engine with a margin slider and
    an ESTIMATE/INVOICE toggle — no price book, no floors, flat 30% on materials.
-   It produced the $514 and $253 drafts that cost two rounds of diagnosis this
-   session. Three options: point it at the same engine, keep patching it, or
+   It produced the $514 and $253 drafts that cost two rounds of diagnosis. Three options: point it at the same engine, keep patching it, or
    retire it for a marketing landing page. It also holds all ~19 lint errors.
-7. **Branch hygiene — already done, and the trap that makes it look otherwise.**
+8. **Branch hygiene — already done, and the trap that makes it look otherwise.**
    An earlier version of this document said "~35 stale branches, all merged or
    superseded". That was wrong twice over: there were never 35, and acting on
    the list would have destroyed live work.
@@ -210,7 +258,11 @@ invoice that cannot add tax is not a finished invoice. Both are Stage 6/7.
    without a decision:
 
    - `feat/followup-ladder` — six commits, the newest 46 minutes old at audit
-     time. **Active work from another session.**
+     time. **Active work from another session.** Its three security findings
+     were rebuilt against today's schema as #55-#57; what remains unported is
+     the Stage 9 follow-up ladder, which needs Twilio and an hourly cron and is
+     out of scope until Stage 7. Its migrations are numbered 0007-0010 and
+     collide with four already applied, so it must never be merged as-is.
    - `vercel-agent/fix-rate-card-build` — PR **#15 is still open**.
    - `claude/handoff-tick-app-url`, `vercel-agent/fix-rate-card-form-type`,
      `claude/scroll-landing-page-concepts-acq40w`,
