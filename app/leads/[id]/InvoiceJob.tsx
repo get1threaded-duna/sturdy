@@ -23,7 +23,14 @@ export function InvoiceJob({
 }: {
   quoteId: string;
   /** The invoice already raised for this job, if any. */
-  invoice: { id: string; number: number; status: string; public_slug: string | null } | null;
+  invoice: {
+    id: string;
+    number: number;
+    status: string;
+    public_slug: string | null;
+    total_cents: number;
+    amount_paid_cents: number;
+  } | null;
   builderSlug: string;
 }) {
   const router = useRouter();
@@ -31,11 +38,16 @@ export function InvoiceJob({
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
 
-  async function post(path: string) {
+  async function post(path: string, body?: unknown) {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(path, { method: 'POST' });
+      const response = await fetch(path, {
+        method: 'POST',
+        ...(body === undefined
+          ? {}
+          : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      });
       if (!response.ok) throw new Error(await readError(response, 'That didn’t work. Try again.'));
       // Re-read from the server rather than trusting a local guess at the new
       // state: the endpoints are idempotent and may hand back an invoice that
@@ -83,6 +95,7 @@ export function InvoiceJob({
     <div style={{ marginTop: 14, borderTop: '1px solid #1E2530', paddingTop: 12 }}>
       <p style={{ fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase', color: '#4A90D9', margin: '0 0 8px' }}>
         {invoice ? `Invoice #${invoice.number}` : 'Invoice'}
+        {invoice?.status === 'paid' ? ' \u00b7 paid' : ''}
       </p>
 
       {!invoice && (
@@ -109,10 +122,24 @@ export function InvoiceJob({
           <p style={{ fontSize: 12, color: '#8899AA', margin: '0 0 8px', wordBreak: 'break-all', lineHeight: 1.5 }}>
             {url}
           </p>
-          {button(copied ? 'Copied' : 'Copy link', copy)}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {button(copied ? 'Copied' : 'Copy link', copy)}
+            {invoice.status !== 'paid' &&
+              button(
+                'Mark paid',
+                // The TOTAL paid, not an amount to add — a retried request must
+                // never record the same payment twice. See recordPayment.
+                () =>
+                  post(`/api/invoices/${encodeURIComponent(invoice.id)}/payment`, {
+                    amountPaidCents: invoice.total_cents,
+                  }),
+                true
+              )}
+          </div>
           <p style={{ fontSize: 11, color: '#8899AA', margin: '8px 0 0', lineHeight: 1.6 }}>
-            Text or email this to your customer. It does not expire — a bill they can
-            still open is a bill they can still pay.
+            {invoice.status === 'paid'
+              ? 'Paid in full. The customer\u2019s copy says so too.'
+              : 'Text or email this to your customer. It does not expire \u2014 a bill they can still open is a bill they can still pay.'}
           </p>
         </>
       )}
