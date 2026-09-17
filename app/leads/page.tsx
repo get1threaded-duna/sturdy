@@ -65,6 +65,9 @@ export default async function LeadsPage() {
             <Link href="/" style={{ fontSize: 10, letterSpacing: 2, color: C.blue, textDecoration: 'none' }}>
               ← NEW ESTIMATE
             </Link>
+            <Link href="/price-book" style={{ fontSize: 10, letterSpacing: 2, color: C.blue, textDecoration: 'none' }}>
+              MY PRICES
+            </Link>
           </div>
           <span style={{ fontSize: 11, letterSpacing: 2, color: fresh ? C.orange : C.faint, textTransform: 'uppercase' }}>
             {fresh > 0 ? `${fresh} need review` : 'all reviewed'}
