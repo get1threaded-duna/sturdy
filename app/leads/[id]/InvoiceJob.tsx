@@ -124,7 +124,10 @@ export function InvoiceJob({
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {button(copied ? 'Copied' : 'Copy link', copy)}
-            {invoice.status !== 'paid' &&
+            {/* Only a SENT invoice can take a payment. recordPayment refuses a
+                draft or a void one, so offering the button anywhere else gives
+                a control whose only outcome is an error message. */}
+            {invoice.status === 'sent' &&
               button(
                 'Mark paid',
                 // The TOTAL paid, not an amount to add — a retried request must
