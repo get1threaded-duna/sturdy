@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getCurrentBuilder } from '@/lib/subscription';
+import { after } from 'next/server';
 import { recordPayment } from '@/lib/invoices/payment';
+import { syncInvoiceToAirtable } from '@/lib/airtable/sync';
 
 // Stage 6 — record what has been paid against an invoice.
 //
@@ -23,6 +25,8 @@ export async function POST(request: Request, context: RouteContext<'/api/invoice
   const { id } = await context.params;
   const result = await recordPayment(id, amount);
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+
+  after(() => syncInvoiceToAirtable(id));
 
   return NextResponse.json({
     ok: true,

@@ -11,6 +11,7 @@ import {
   decodePhotos,
 } from '@/lib/leads/create';
 import { clientIpFrom } from '@/lib/leads/client-ip';
+import { syncLeadToAirtable } from '@/lib/airtable/sync';
 
 // Vision and estimate calls routinely run past a minute on real photo sets, and
 // this platform allows 300s. At 60 the invocation was killed mid-flight: the
@@ -94,6 +95,9 @@ export async function POST(req: NextRequest) {
   // the lead is already saved and the homeowner already has their confirmation.
   after(async () => {
     await notifyBuilderOfLead(result.leadId, builderId); // never throws by contract
+    // Airtable last of the three: the Builder's own notification and the photo
+    // read both matter more than a dashboard row, and this never throws either.
+    await syncLeadToAirtable(result.leadId);
     if (process.env.ANTHROPIC_API_KEY) {
       try {
         await analyzeLead(result.leadId, builderId);

@@ -1,3 +1,4 @@
+import { after } from 'next/server';
 import { NextResponse } from 'next/server';
 import { getCurrentBuilder } from '@/lib/subscription';
 import { draftEstimateForLead } from '@/lib/estimates/draft';
@@ -13,6 +14,8 @@ import { describeAiFailure } from '@/lib/ai-failure';
 // browser got an empty body ("Unexpected end of JSON input") and any work in
 // after() died without running its own error handling.
 export const maxDuration = 300;
+
+import { syncLeadToAirtable } from '@/lib/airtable/sync';
 
 export async function POST(request: Request, context: RouteContext<'/api/leads/[id]/estimate'>) {
   const builder = await getCurrentBuilder();
@@ -31,6 +34,10 @@ export async function POST(request: Request, context: RouteContext<'/api/leads/[
   const { id } = await context.params;
   try {
     const draft = await draftEstimateForLead(id, builder.id, { overrideVisitGate });
+    // The lead is now 'estimated' and carries a value. Both drive the Builder's
+    // Airtable GO/NO-GO view, so push them after the response rather than
+    // leaving that view reading "New" until he retypes it.
+    after(() => syncLeadToAirtable(id));
     return NextResponse.json(draft);
   } catch (error) {
     console.error('Draft estimate failed:', error);
