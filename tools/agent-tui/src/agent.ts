@@ -24,6 +24,7 @@ export async function runAgent(
     instructions: config.systemPrompt.replace('{cwd}', process.cwd()),
     input: input as string | Item[],
     tools,
+    maxOutputTokens: config.maxOutputTokens,
     stopWhen: [stepCountIs(config.maxSteps), maxCost(config.maxCost)],
   });
 

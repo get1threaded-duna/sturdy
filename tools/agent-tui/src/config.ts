@@ -20,6 +20,7 @@ export interface AgentConfig {
   systemPrompt: string;
   maxSteps: number;
   maxCost: number;
+  maxOutputTokens: number;
   sessionDir: string;
   showBanner: boolean;
   display: DisplayConfig;
@@ -46,6 +47,7 @@ const DEFAULTS: AgentConfig = {
   ].join('\n'),
   maxSteps: 20,
   maxCost: 1.0,
+  maxOutputTokens: 4096,
   sessionDir: '.sessions',
   showBanner: true,
   display: {
@@ -73,6 +75,7 @@ export function loadConfig(overrides: Partial<AgentConfig> = {}, opts?: { skipAp
   if (process.env.AGENT_MODEL) config.model = process.env.AGENT_MODEL;
   if (process.env.AGENT_MAX_STEPS) config.maxSteps = Number(process.env.AGENT_MAX_STEPS);
   if (process.env.AGENT_MAX_COST) config.maxCost = Number(process.env.AGENT_MAX_COST);
+  if (process.env.AGENT_MAX_OUTPUT_TOKENS) config.maxOutputTokens = Number(process.env.AGENT_MAX_OUTPUT_TOKENS);
 
   if (overrides.display) {
     config.display = { ...config.display, ...overrides.display };

@@ -26,7 +26,7 @@ Get an API key at https://openrouter.ai/settings/keys.
 
 ## Configuration
 
-Defaults live in `src/config.ts`. Override via `agent.config.json` in this directory, or env vars (`AGENT_MODEL`, `AGENT_MAX_STEPS`, `AGENT_MAX_COST`). CLI flags: `--model`, `--input`, `--tool-display`, `--loader-style`, `--banner`.
+Defaults live in `src/config.ts`. Override via `agent.config.json` in this directory, or env vars (`AGENT_MODEL`, `AGENT_MAX_STEPS`, `AGENT_MAX_COST`, `AGENT_MAX_OUTPUT_TOKENS` — default 4096; unset, OpenRouter reserves the model's full output limit against your key's credit). CLI flags: `--model`, `--input`, `--tool-display`, `--loader-style`, `--banner`.
 
 ```bash
 npm run typecheck   # tsc --noEmit
