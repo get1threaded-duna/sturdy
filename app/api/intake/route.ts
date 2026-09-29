@@ -57,6 +57,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Add an email or a phone number.' }, { status: 400 });
   }
 
+  // Never trust the body: a preference for a channel they gave no contact detail
+  // for is dropped rather than stored, so routing can't be steered into silence.
+  const rawPreferred = clean(body.preferredChannel, 10);
+  const preferredChannel =
+    rawPreferred === 'sms' && phone ? 'sms' : rawPreferred === 'email' && email ? 'email' : null;
+
   const decoded = decodePhotos(body.photos);
   if (!decoded.ok) return NextResponse.json({ error: decoded.error }, { status: decoded.status });
 
@@ -82,6 +88,7 @@ export async function POST(req: NextRequest) {
     // Caps by origin as well as by contact details. Without it, varying the
     // email on each submission walks straight past the limit.
     intakeIp: clientIpFrom(req.headers),
+    preferredChannel,
   });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
 

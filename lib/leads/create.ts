@@ -92,9 +92,15 @@ export async function createLead(input: {
    * determined. Null for the Builder path. See lib/leads/client-ip.ts.
    */
   intakeIp?: string | null;
+  /**
+   * The homeowner's own pick of follow-up channel at intake, already validated
+   * against the contact details they gave. Null when they didn't choose.
+   */
+  preferredChannel?: 'sms' | 'email' | null;
 }): Promise<CreateLeadResult> {
   const { builderId, category, note, name, email, phone, photos } = input;
   const intakeIp = input.intakeIp ?? null;
+  const preferredChannel = input.preferredChannel ?? null;
   const supabase = createAdminClient();
 
   // Cap by ORIGIN first, before anything is written.
@@ -163,6 +169,13 @@ export async function createLead(input: {
     }
   }
 
+  // A returning client who picks a channel is answering again — the newest
+  // answer wins. Never clear a stored preference with a null: they simply
+  // didn't restate it this time.
+  if (clientId && preferredChannel) {
+    await supabase.from('clients').update({ preferred_channel: preferredChannel }).eq('id', clientId);
+  }
+
   if (!clientId) {
     const { data: created, error: clientErr } = await supabase
       .from('clients')
@@ -171,6 +184,7 @@ export async function createLead(input: {
         name: name || null,
         email: email || null,
         phone: phone || null,
+        preferred_channel: preferredChannel,
       })
       .select('id')
       .single();

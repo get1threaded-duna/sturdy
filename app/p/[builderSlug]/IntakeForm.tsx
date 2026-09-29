@@ -54,6 +54,10 @@ export default function IntakeForm({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  // Only asked when the homeowner gives BOTH — with one contact detail there is
+  // nothing to choose, and an extra control for a decision that doesn't exist is
+  // friction on the one form that must not have any.
+  const [preferredChannel, setPreferredChannel] = useState<'sms' | 'email' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -95,7 +99,16 @@ export default function IntakeForm({
       const res = await fetch('/api/intake', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ builderSlug, category, note, name, email, phone, photos }),
+        body: JSON.stringify({
+          builderSlug,
+          category,
+          note,
+          name,
+          email,
+          phone,
+          preferredChannel,
+          photos,
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -235,7 +248,29 @@ export default function IntakeForm({
           value={phone}
           onChange={e => setPhone(e.target.value)}
         />
-        <p className="hint">Email or phone — whichever you check most.</p>
+        {email.trim() !== '' && phone.trim() !== '' ? (
+          <>
+            <p className="hint">How should we reach you?</p>
+            <div className="chips">
+              {([
+                ['sms', 'Text me'],
+                ['email', 'Email me'],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`chip${preferredChannel === value ? ' chip-on' : ''}`}
+                  aria-pressed={preferredChannel === value}
+                  onClick={() => setPreferredChannel(preferredChannel === value ? null : value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="hint">Email or phone — whichever you check most.</p>
+        )}
       </section>
 
       {error && <p className="error">{error}</p>}
