@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
+import { ESTIMATE_MODEL } from '@/lib/estimates/model';
+import { describeAiFailure } from '@/lib/ai-failure';
+
+// A hardcoded model id sat here for months and only surfaced when it stopped
+// being valid — the API answered 400 and the Builder saw "Sturdy hit a busy
+// moment", which reads as "try again later" for a fault that retrying can
+// never fix. Share the lead pipeline's model so there is one place to change.
+export const maxDuration = 60;
 
 type RateCard = {
   businessName?: string;
@@ -63,8 +71,10 @@ Schema:
 {"project_summary":"one clear sentence describing only the work — scope, location, materials; no remarks about the client","line_items":[{"category":"labor","description":"scope name — short detail of what's included","quantity":1,"unit":"job","unit_cost":0.00}],"notes":"any caveats, assumptions, or exclusions"}`;
 
     const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 1200,
+      model: ESTIMATE_MODEL,
+      // 1200 truncated real estimates; a cut-off response fails in JSON.parse
+      // below and surfaces as the same unhelpful "busy moment".
+      max_tokens: 4000,
       messages: [{ role: 'user', content: prompt }],
     });
 
@@ -76,9 +86,10 @@ Schema:
     return NextResponse.json({ estimate });
   } catch (err) {
     console.error('Generate estimate error:', err);
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Unknown error' },
-      { status: 500 }
-    );
+    const ai = describeAiFailure(err) ?? {
+      message: 'Something went wrong generating the estimate. Try again.',
+      retryable: true,
+    };
+    return NextResponse.json({ error: ai.message, retryable: ai.retryable }, { status: 500 });
   }
 }

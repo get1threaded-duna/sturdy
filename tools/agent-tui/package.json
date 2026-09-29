@@ -1,0 +1,22 @@
+{
+  "name": "agent-tui",
+  "version": "0.1.0",
+  "description": "Terminal agent built on @openrouter/agent — streaming REPL with file/shell/search tools, session persistence, and slash commands.",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "dev": "tsx watch src/cli.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@openrouter/agent": "^0.4.0",
+    "glob": "^13.0.6",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.3"
+  }
+}

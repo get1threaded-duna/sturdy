@@ -1,13 +1,19 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { getCurrentBuilder } from '@/lib/subscription';
+import { getBuilderContext } from '@/lib/subscription';
 import { getLead } from '@/lib/leads';
-import type { CurrentBuilder } from '@/lib/subscription';
-import type { LeadDetail } from '@/lib/leads';
+import type { BuilderContext } from '@/lib/subscription';
+import type { LeadDetail, LeadInvoice, LeadQuote } from '@/lib/leads';
 import { MissingEnvError } from '@/lib/supabase/env';
 import ConfigError from '../ConfigError';
+import AccountNotLinked from '../AccountNotLinked';
 import { AnalyzeLeadButton } from './AnalyzeLeadButton';
 import { DraftEstimateButton } from './DraftEstimateButton';
+import { AnalysisPoller } from './AnalysisPoller';
+import { SendQuoteButton } from './SendQuoteButton';
+import { estimateTotalCents, markupApplies } from '@/lib/pricing/total';
+import { QuoteLink } from './QuoteLink';
+import { InvoiceJob } from './InvoiceJob';
 
 // Lead detail — the full intake in one card: photos, category, note, contact.
 // This is also the surface Stage 2's analysis and Stage 3's draft estimate will
@@ -29,11 +35,11 @@ export default async function LeadDetailPage({
 }) {
   const { id } = await params;
 
-  let builder: CurrentBuilder | null;
+  let context: BuilderContext;
   let lead: LeadDetail | null;
   try {
-    builder = await getCurrentBuilder();
-    lead = builder ? await getLead(id) : null;
+    context = await getBuilderContext();
+    lead = context.state === 'ready' ? await getLead(id) : null;
   } catch (error) {
     // Config problems get a page that names the variable; everything else is a
     // real bug and must keep failing loudly. redirect()/notFound() throw too,
@@ -41,7 +47,8 @@ export default async function LeadDetailPage({
     if (error instanceof MissingEnvError) return <ConfigError variable={error.variable} />;
     throw error;
   }
-  if (!builder) redirect('/login');
+  if (context.state === 'signed_out') redirect('/login');
+  if (context.state === 'no_builder') return <AccountNotLinked email={context.email} />;
   if (!lead) notFound(); // missing, or RLS says it isn't this Builder's
 
   return (
@@ -161,7 +168,7 @@ export default async function LeadDetailPage({
               <AnalyzeLeadButton leadId={lead.id} hasAnalysis={Boolean(lead.analysis)} />
             )}
             {lead.status === 'analyzing' && (
-              <p style={{ fontSize: 11, color: C.blue, margin: '10px 0 0' }}>Reading photos now…</p>
+              <AnalysisPoller />
             )}
           </div>
         </section>
@@ -202,10 +209,12 @@ export default async function LeadDetailPage({
                 ))}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: 12 }}>
                   <span style={{ fontSize: 11, letterSpacing: 2, textTransform: 'uppercase', color: C.faint }}>
-                    Total · incl. {Number(lead.estimate.markup_pct)}% margin
+                    {markupApplies(lead.estimate.line_items)
+                      ? `Total · incl. ${Number(lead.estimate.markup_pct)}% on labour`
+                      : 'Total'}
                   </span>
                   <span style={{ fontSize: 22, color: C.orange, fontVariantNumeric: 'tabular-nums' }}>
-                    {money(lead.estimate.subtotal_cents * (1 + Number(lead.estimate.markup_pct) / 100))}
+                    {money(estimateTotalCents(lead.estimate.line_items, Number(lead.estimate.markup_pct)))}
                   </span>
                 </div>
                 {lead.estimate.notes && (
@@ -213,33 +222,140 @@ export default async function LeadDetailPage({
                     {lead.estimate.notes}
                   </p>
                 )}
-                <p style={{ fontSize: 11, color: C.faint, margin: '12px 0 0' }}>
-                  Draft — nothing is sent until you approve it.
-                </p>
+                {lead.estimate.scope_notes && (
+                  // Work the estimator decided against, and why. Builder-only —
+                  // this is deliberately not in `notes`, which the homeowner
+                  // reads on the quote.
+                  <div
+                    style={{
+                      marginTop: 14, paddingTop: 12, borderTop: `1px solid ${C.border}`,
+                    }}
+                  >
+                    <div style={{ fontSize: 10, letterSpacing: 2, textTransform: 'uppercase', color: C.blue, marginBottom: 6 }}>
+                      Not priced · only you see this
+                    </div>
+                    {lead.estimate.scope_notes.split('\n').filter(Boolean).map((row, i) => (
+                      <p key={i} style={{ fontSize: 12, color: C.muted, margin: '0 0 5px', lineHeight: 1.5 }}>
+                        {row}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {lead.quote ? (
+                  <QuoteStatus
+                    quote={lead.quote}
+                    invoice={lead.invoice}
+                    builderSlug={context.builder.slug}
+                  />
+                ) : (
+                  <>
+                    <p style={{ fontSize: 11, color: C.faint, margin: '12px 0 0' }}>
+                      Draft — nothing is sent until you approve it.
+                    </p>
+                    {/* Stage 4: the approval gate. Everything above this line is
+                        private; pressing it is what puts a price in front of a
+                        customer. */}
+                    <SendQuoteButton estimateId={lead.estimate.id} />
+                  </>
+                )}
               </>
             ) : (
               <p style={{ fontSize: 13, color: C.faint, margin: 0, lineHeight: 1.6 }}>
                 {lead.status === 'needs_visit'
-                  ? 'This job needs a site visit before it can be priced.'
+                  ? 'The read wasn’t confident enough to price this on its own.'
                   : 'No draft yet. Sturdy prices the job from the read above; you review every line.'}
               </p>
             )}
             <DraftEstimateButton
               leadId={lead.id}
               hasEstimate={Boolean(lead.estimate)}
-              disabled={lead.status === 'needs_visit' || !lead.analysis}
-              disabledReason={
-                lead.status === 'needs_visit'
-                  ? 'Go look at it first — Sturdy won’t price what it can’t see.'
-                  : !lead.analysis
-                    ? 'Analyze the photos first.'
-                    : undefined
-              }
+              needsVisit={lead.status === 'needs_visit' && Boolean(lead.analysis)}
+              disabled={!lead.analysis}
+              disabledReason={!lead.analysis ? 'Analyze the photos first.' : undefined}
             />
           </div>
         </section>
       </div>
     </main>
+  );
+}
+
+/**
+ * Stage 5, from the Builder's side: what has happened to the quote since they
+ * sent it.
+ *
+ * "Sent, opened four times, not accepted" is a follow-up trigger — the single
+ * most valuable thing this page can tell a contractor. And a change request has
+ * to appear here, loudly: a customer who asked for something different and got
+ * silence is a lost job.
+ */
+function QuoteStatus({
+  quote,
+  invoice,
+  builderSlug,
+}: {
+  quote: LeadQuote;
+  invoice: LeadInvoice | null;
+  builderSlug: string;
+}) {
+  const accepted = Boolean(quote.accepted_at);
+  const expired = !accepted && quote.expires_at ? new Date(quote.expires_at) <= new Date() : false;
+
+  const label = accepted
+    ? 'Accepted'
+    : expired
+      ? 'Expired'
+      : quote.viewed_count > 0
+        ? `Opened ${quote.viewed_count} time${quote.viewed_count === 1 ? '' : 's'}`
+        : 'Sent — not opened yet';
+  const tone = accepted ? '#3DAE6B' : expired ? '#D9A24A' : C.blue;
+
+  return (
+    <div style={{ marginTop: 14, borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
+      <p style={{ fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase', color: tone, margin: '0 0 8px' }}>
+        {label}
+      </p>
+
+      {accepted && (
+        <p style={{ fontSize: 13, color: C.text, margin: '0 0 8px', lineHeight: 1.6 }}>
+          Signed by {quote.acceptance_sig_name || 'the customer'} on{' '}
+          {new Date(quote.accepted_at as string).toLocaleString()}.
+          {quote.photo_consent
+            ? ' They agreed you can use photos of this work.'
+            : ' They did not agree to photo use — don’t post this one.'}
+        </p>
+      )}
+
+      {quote.change_request_note && (
+        <div
+          style={{
+            background: C.surf, borderLeft: `2px solid #D9A24A`, borderRadius: '0 10px 10px 0',
+            padding: '10px 12px', margin: '0 0 10px',
+          }}
+        >
+          <p style={{ fontSize: 10, letterSpacing: 1.2, textTransform: 'uppercase', color: '#D9A24A', margin: '0 0 4px' }}>
+            They asked for a change
+          </p>
+          <p style={{ fontSize: 13, color: C.muted, margin: 0, lineHeight: 1.6 }}>
+            {quote.change_request_note}
+          </p>
+        </div>
+      )}
+
+      <QuoteLink builderSlug={builderSlug} quoteSlug={quote.public_slug} />
+
+      {!accepted && !expired && quote.expires_at && (
+        <p style={{ fontSize: 11, color: C.faint, margin: '8px 0 0' }}>
+          Holds until {new Date(quote.expires_at).toLocaleDateString()}.
+        </p>
+      )}
+
+      {/* Only once the customer has agreed. Billing for work nobody accepted is
+          the one thing this feature must not put a button on. */}
+      {accepted && (
+        <InvoiceJob quoteId={quote.id} invoice={invoice} builderSlug={builderSlug} />
+      )}
+    </div>
   );
 }
 

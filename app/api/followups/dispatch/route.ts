@@ -20,7 +20,7 @@ import type { PlanId } from '@/lib/plans';
 
 // Stage 9 dispatcher. Runs on a schedule (vercel.json), not from any user action.
 //
-// It never SCHEDULES anything — the trigger in 0010_followups.sql owns that. This
+// It never SCHEDULES anything — the trigger in 0020_followups.sql owns that. This
 // only decides, for rungs that are already due: send, skip, or defer. Keeping
 // scheduling in the database and sending here is what makes the ladder work no
 // matter which code path moves a job.

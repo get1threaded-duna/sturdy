@@ -160,17 +160,67 @@ describe('POST /api/generate-estimate — model response handling', () => {
     expect((await res.json()).error).toBeTruthy();
   });
 
-  it('returns 500 with the message when the Anthropic call fails', async () => {
-    messagesCreate.mockRejectedValue(new Error('overloaded'));
-    const res = await postJson({ textNotes: 'replace blower motor' });
-    expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('overloaded');
+  it('never leaks a raw SDK message to the Builder', async () => {
+    messagesCreate.mockRejectedValue(new Error('request_id=req_123 overloaded_error'));
+    const body = await (await postJson({ textNotes: 'replace blower motor' })).json();
+    expect(body.error).not.toContain('request_id');
+    expect(body.error).not.toContain('overloaded_error');
   });
 
-  it('returns 500 with a generic message on a non-Error failure', async () => {
+  it('still answers on a non-Error failure', async () => {
     messagesCreate.mockRejectedValue('boom');
     const res = await postJson({ textNotes: 'replace blower motor' });
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Unknown error');
+    expect((await res.json()).error).toBeTruthy();
+  });
+});
+
+// The whole point of classifying: a Builder pressing Generate again forever
+// against a rejected API key is a failure the product inflicted on them. A
+// rejected key and a retired model id both look like "busy" without this.
+describe('POST /api/generate-estimate — is it worth retrying?', () => {
+  const failWith = (status: number) => {
+    const err = Object.assign(new Error('api error'), { status });
+    messagesCreate.mockRejectedValue(err);
+    return postJson({ textNotes: 'replace blower motor' });
+  };
+
+  it('says a rejected API key cannot be retried away', async () => {
+    const body = await (await failWith(401)).json();
+    expect(body.retryable).toBe(false);
+    expect(body.error).toMatch(/key/i);
+  });
+
+  it('treats 403 the same as 401', async () => {
+    expect((await (await failWith(403)).json()).retryable).toBe(false);
+  });
+
+  it('says a refused request is configuration, not a busy moment', async () => {
+    // This is the real case: a hardcoded model id the API stopped accepting.
+    const body = await (await failWith(400)).json();
+    expect(body.retryable).toBe(false);
+    expect(body.error).toMatch(/configuration/i);
+  });
+
+  it('does invite a retry when the service is genuinely busy', async () => {
+    for (const status of [429, 529, 500, 503]) {
+      const body = await (await failWith(status)).json();
+      expect(body.retryable).toBe(true);
+    }
+  });
+
+  it('invites a retry when the model returns unreadable JSON', async () => {
+    messagesCreate.mockResolvedValue(textResponse('Sure! Here is your estimate'));
+    const body = await (await postJson({ textNotes: 'x' })).json();
+    expect(body.retryable).toBe(true);
+  });
+
+  it('survives an error with no status at all', async () => {
+    // The handler must never throw inside itself — that would turn a bad
+    // request into a blank 500 with nothing in the log.
+    messagesCreate.mockRejectedValue(null);
+    const res = await postJson({ textNotes: 'x' });
+    expect(res.status).toBe(500);
+    expect((await res.json()).retryable).toBe(true);
   });
 });

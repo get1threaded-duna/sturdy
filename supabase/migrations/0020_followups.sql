@@ -1,4 +1,4 @@
--- 0010_followups.sql
+-- 0020_followups.sql
 -- Stage 9 — the follow-up ladder (spec §3 Stage 9, §4 `followups`).
 --
 -- WHY THIS IS DECLARATIVE: the rungs are scheduled by a trigger on `jobs`, not by

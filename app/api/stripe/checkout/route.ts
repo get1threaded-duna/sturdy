@@ -31,15 +31,26 @@ export async function POST(request: NextRequest) {
     });
     customerId = customer.id;
 
-    // Service-role write: 0007 revokes stripe_customer_id UPDATE from the
-    // `authenticated` role, so the session client can no longer persist it here.
-    // builder.id came from the authenticated session (getCurrentBuilder), so the
-    // update stays scoped to this builder's own row.
+    // Admin client, not the session client. `stripe_customer_id` is a billing
+    // column and 0014 revokes it from `authenticated` — a Builder who can
+    // repoint their own customer id can attach someone else's card, which is
+    // the same class of problem as writing their own plan.
+    //
+    // Ownership is not taken on trust: `builder.id` comes from
+    // getCurrentBuilder() above, which resolves the signed-in login through
+    // profiles.builder_id. The row is re-scoped by that id here, so elevating
+    // the client does not widen what this route can touch.
     const admin = createAdminClient();
-    await admin
+    const { error } = await admin
       .from('builders')
       .update({ stripe_customer_id: customerId })
       .eq('id', builder.id);
+    // Losing this write is not fatal to the checkout — Stripe already has the
+    // customer — but the next visit would create a SECOND customer for the same
+    // business, which is how duplicate subscriptions start. Say so in the logs.
+    if (error) {
+      console.error('checkout: could not persist stripe_customer_id:', error.message);
+    }
   }
 
   const origin = request.nextUrl.origin;

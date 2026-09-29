@@ -10,6 +10,7 @@ import { formatPhone } from '@/lib/format';
 import { serializeDraft, parseDraft } from '@/lib/draft';
 import { RATE_CARD_DEFAULTS, parseRateCard, buildRateCardPayload } from '@/lib/rate-card';
 import { saveEstimate, loadLatestEstimate, updateEstimateCustomerName } from '@/lib/estimates/store';
+import { deliverPdf, pdfFilename } from '@/lib/deliver-pdf';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Photo = { file: File; preview: string };
@@ -293,6 +294,7 @@ export default function Home() {
   const [edit, setEdit] = useState<EditDraft | null>(null);
   const [discardArm, setDiscardArm] = useState(false);   // two-tap discard safety
   const [hasDraft, setHasDraft] = useState(false);        // shows resume chip
+  const [sendError, setSendError] = useState('');         // PDF delivery failed
   // Set once the estimate has been sent. "Resume" is for work you were interrupted
   // in the middle of — a finished, sent quote coming back as an unfinished draft
   // reads like you never sent it. Cleared the moment this becomes live work again.
@@ -536,8 +538,14 @@ export default function Home() {
           .catch(() => {});
       }
       else {
-        // Never show raw JSON or technical dumps to a Builder
-        const msg = r.error && !/[{}"]|error_type|overloaded_error|request_id/i.test(r.error)
+        // The server classifies the failure and sends back something already
+        // safe to show, plus whether pressing Generate again can help. The old
+        // code here rewrote every technical-looking error as "busy moment",
+        // which told a Builder to retry forever against a rejected API key.
+        // The regex is kept as a backstop for older responses and for anything
+        // that reaches here without having been classified.
+        const looksTechnical = /[{}"]|error_type|overloaded_error|request_id/i.test(r.error || '');
+        const msg = r.error && !looksTechnical
           ? r.error
           : "Sturdy hit a busy moment. Tap Generate again — your photos and voice note are saved.";
         setGenerateError(msg);
@@ -654,7 +662,17 @@ export default function Home() {
     const H = doc.internal.pageSize.getHeight();
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(190);
     doc.text(isInvoice ? 'Invoice   ·   Prepared with Sturdy' : 'This is an estimate, not a final invoice   ·   Prepared with Sturdy', W / 2, H - 10, { align: 'center' });
-    window.open(URL.createObjectURL(doc.output('blob')), '_blank');
+    setSendError('');
+    // Share sheet on a phone, download on a desktop. window.open on a blob: URL
+    // fails outright in mobile Chrome — "Chrome cannot handle this link" — which
+    // is exactly where a Builder presses this. Fired without awaiting so the
+    // haptic and the success state land immediately; deliverPdf never throws
+    // into the render path.
+    void deliverPdf(
+      doc.output('blob'),
+      pdfFilename(isInvoice ? 'invoice' : 'estimate', customerName),
+      isInvoice ? 'Invoice' : 'Estimate'
+    ).catch(() => setSendError('Could not open the PDF. Try again.'));
     Hx.confirm();
     setSendSuccess(true);
     setTimeout(() => setSendSuccess(false), 2200);
@@ -1093,9 +1111,14 @@ export default function Home() {
       <div style={{ position: 'fixed', bottom: kbH, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(14px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px', transition: `bottom ${DUR.standard} ${SPRING.enter}` }}>
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
           {!editMode ? (
-            <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: sendSuccess ? 'rgba(61,174,107,0.12)' : 'none', border: `1px solid ${sendSuccess ? '#3DAE6B' : C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: sendSuccess ? '#3DAE6B' : C.orange, transition: `all ${DUR.standard} ${SPRING.gentle}`, animation: sendSuccess ? `sendFlash ${DUR.dramatic} ${SPRING.gentle}` : 'none' }}>
-              {sendSuccess ? `✓ ${docType === 'invoice' ? 'INVOICE' : 'ESTIMATE'} SENT` : `SEND ${docType === 'invoice' ? 'INVOICE' : 'ESTIMATE'} →`}
-            </PressButton>
+            <>
+              <PressButton onClick={generatePDF} style={{ width: '100%', padding: '16px', background: sendSuccess ? 'rgba(61,174,107,0.12)' : 'none', border: `1px solid ${sendSuccess ? '#3DAE6B' : C.orange}`, borderRadius: 10, fontFamily: F.display, fontSize: 20, letterSpacing: 3, color: sendSuccess ? '#3DAE6B' : C.orange, transition: `all ${DUR.standard} ${SPRING.gentle}`, animation: sendSuccess ? `sendFlash ${DUR.dramatic} ${SPRING.gentle}` : 'none' }}>
+                {sendSuccess ? `✓ ${docType === 'invoice' ? 'INVOICE' : 'ESTIMATE'} SENT` : `SEND ${docType === 'invoice' ? 'INVOICE' : 'ESTIMATE'} →`}
+              </PressButton>
+              {sendError && (
+                <p style={{ fontFamily: F.mono, fontSize: 11, color: '#D9A24A', margin: '8px 0 0', textAlign: 'center' }}>{sendError}</p>
+              )}
+            </>
           ) : (
             <div style={{ display: 'flex', gap: 10 }}>
               <PressButton onClick={cancelEdit} style={{

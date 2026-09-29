@@ -6,6 +6,33 @@ export const ANALYSIS_MODEL = process.env.ANTHROPIC_VISION_MODEL || 'claude-sonn
 export const VISIT_CONFIDENCE_THRESHOLD = 0.65;
 const MAX_IMAGE_BYTES = 18_000_000;
 
+/**
+ * How many photos actually reach the model.
+ *
+ * Vision latency scales with pixels, and the product promises an estimate in
+ * about ninety seconds. Eight photos of the same wall do not make the read
+ * eight times better — the first few establish the condition and the rest
+ * mostly repeat it. Every photo is still stored and shown to the Builder; this
+ * caps only what is sent for analysis.
+ */
+const MAX_IMAGES_ANALYZED = 4;
+
+/**
+ * How long an in-flight analysis can hold its claim before another attempt may
+ * take it over.
+ *
+ * Analysis runs in `after()`, so if the serverless invocation is killed — a
+ * timeout, a deploy, a crash mid-request — neither the success path nor the
+ * catch runs, and the lead stays `analyzing` forever. Since a lead in that
+ * state is refused as "already running", it becomes permanently unanalyzable
+ * and unestimable: a lead that can never turn into money, with no way for a
+ * Builder to recover it short of editing the database.
+ *
+ * A generous ceiling (a real read is seconds to tens of seconds) so this only
+ * ever reclaims genuinely dead work, never a run still in progress.
+ */
+export const STALE_ANALYSIS_MS = 10 * 60 * 1000;
+
 export type LeadAnalysis = {
   summary: string;
   observed_conditions: string[];
@@ -106,16 +133,33 @@ export async function analyzeLead(leadId: string, builderId: string): Promise<An
 
   const { data: lead } = await supabase
     .from('leads')
-    .select('id, builder_id, category, note, status')
+    .select('id, builder_id, category, note, status, updated_at')
     .eq('id', leadId)
     .eq('builder_id', builderId)
     .maybeSingle();
   if (!lead) throw new Error('Lead not found.');
-  if (!['new', 'needs_visit'].includes(lead.status as string)) {
-    throw new LeadStateError(lead.status === 'analyzing' ? 'Analysis is already running.' : 'This lead cannot be analyzed now.');
+
+  const startable = ['new', 'needs_visit'];
+  if (!startable.includes(lead.status as string)) {
+    // A dead run's claim can be taken over; a live one cannot. Without this an
+    // interrupted analysis pins the lead forever — see STALE_ANALYSIS_MS.
+    const stale =
+      lead.status === 'analyzing' &&
+      Date.now() - new Date(lead.updated_at as string).getTime() > STALE_ANALYSIS_MS;
+    if (!stale) {
+      throw new LeadStateError(
+        lead.status === 'analyzing'
+          ? 'Analysis is already running.'
+          : 'This lead cannot be analyzed now.'
+      );
+    }
   }
 
   const originalStatus = lead.status as string;
+  // Where a failure should leave the lead. Reverting a reclaimed stale run to
+  // 'analyzing' would re-pin it for another ten minutes; 'new' is the honest
+  // state — nothing is running and the Builder can try again immediately.
+  const statusOnFailure = originalStatus === 'analyzing' ? 'new' : originalStatus;
   const { data: claimed } = await supabase
     .from('leads')
     .update({ status: 'analyzing' })
@@ -139,6 +183,7 @@ export async function analyzeLead(leadId: string, builderId: string): Promise<An
     let totalBytes = 0;
     let omitted = 0;
     for (const photo of photoRows) {
+      if (images.length >= MAX_IMAGES_ANALYZED) { omitted += 1; continue; }
       const { data: blob, error } = await supabase.storage.from(BUCKET).download(photo.url as string);
       if (error || !blob) { omitted += 1; continue; }
       if (totalBytes + blob.size > MAX_IMAGE_BYTES) { omitted += 1; continue; }
@@ -166,9 +211,13 @@ Confidence rubric:
 Set recommended_next_step to site_visit whenever confidence is below 0.65, or when safety/licensing/diagnostic uncertainty makes remote estimating irresponsible.`;
 
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    // Timed because "it feels slow" is not something you can optimise against.
+    const startedAt = Date.now();
     const response = await anthropic.messages.create({
       model: ANALYSIS_MODEL,
-      max_tokens: 1400,
+      // Enough headroom that a detailed read is never truncated mid-JSON;
+      // parseLeadAnalysis caps the lists afterwards regardless.
+      max_tokens: 4000,
       messages: [{ role: 'user', content: [...images, { type: 'text', text: prompt }] }],
       output_config: { format: { type: 'json_schema', schema: ANALYSIS_SCHEMA } },
     });
@@ -176,7 +225,19 @@ Set recommended_next_step to site_visit whenever confidence is below 0.65, or wh
       .filter((block): block is Anthropic.Messages.TextBlock => block.type === 'text')
       .map(block => block.text)
       .join('');
-    const analysis = parseLeadAnalysis(JSON.parse(text));
+    if (response.stop_reason === 'max_tokens') {
+      throw new Error('The photo read came back too long. Try again with fewer photos.');
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error('Sturdy could not read its own analysis. Try again.');
+    }
+    console.log(
+      `lead-analysis: ${Date.now() - startedAt}ms, ${images.length} image(s), ${totalBytes} bytes, model ${ANALYSIS_MODEL}`
+    );
+    const analysis = parseLeadAnalysis(parsed);
 
     // The numeric threshold is authoritative even if the model's recommendation disagrees.
     if (analysis.confidence < VISIT_CONFIDENCE_THRESHOLD) {
@@ -209,7 +270,7 @@ Set recommended_next_step to site_visit whenever confidence is below 0.65, or wh
   } catch (error) {
     await supabase
       .from('leads')
-      .update({ status: originalStatus })
+      .update({ status: statusOnFailure })
       .eq('id', leadId)
       .eq('builder_id', builderId)
       .eq('status', 'analyzing');

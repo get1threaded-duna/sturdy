@@ -35,7 +35,7 @@ Also:
 - Estimate read/write path goes through lib/estimates/store.ts. localStorage
   remains an offline draft cache only; Supabase is the source of truth.
 
-- 0010_followups.sql      Stage 9 follow-up ladder: `followups` table, the
+- 0020_followups.sql      Stage 9 follow-up ladder: `followups` table, the
                           scheduling trigger on `jobs`, `claim_due_followups()`,
                           and `builders.followup_settings` / `builders.review_url`.
                           Scheduling is a DB trigger; sending is
