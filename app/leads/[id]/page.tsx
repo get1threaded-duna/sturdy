@@ -217,6 +217,23 @@ export default async function LeadDetailPage({
                     {money(estimateTotalCents(lead.estimate.line_items, Number(lead.estimate.markup_pct)))}
                   </span>
                 </div>
+                {lead.estimate.deposit_amount_cents > 0 && (
+                  <div
+                    style={{
+                      marginTop: 10, padding: '9px 11px', borderRadius: 8,
+                      border: '1px solid rgba(217,162,74,.35)',
+                      background: 'rgba(217,162,74,.08)',
+                      display: 'flex', justifyContent: 'space-between', gap: 12,
+                    }}
+                  >
+                    <span style={{ fontSize: 11, color: '#D9A24A' }}>
+                      {Number(lead.estimate.deposit_percent)}% deposit required before scheduling
+                    </span>
+                    <strong style={{ fontSize: 12, color: '#D9A24A' }}>
+                      {money(lead.estimate.deposit_amount_cents)}
+                    </strong>
+                  </div>
+                )}
                 {lead.estimate.notes && (
                   <p style={{ fontSize: 12, color: C.faint, margin: '10px 0 0', lineHeight: 1.5 }}>
                     {lead.estimate.notes}
@@ -270,6 +287,9 @@ export default async function LeadDetailPage({
               leadId={lead.id}
               hasEstimate={Boolean(lead.estimate)}
               needsVisit={lead.status === 'needs_visit' && Boolean(lead.analysis)}
+              initialRequiresMultipleVisits={
+                lead.estimate?.requires_multiple_visits ?? lead.requires_multiple_visits
+              }
               disabled={!lead.analysis}
               disabledReason={!lead.analysis ? 'Analyze the photos first.' : undefined}
             />

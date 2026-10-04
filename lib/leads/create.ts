@@ -97,6 +97,8 @@ export async function createLead(input: {
    * against the contact details they gave. Null when they didn't choose.
    */
   preferredChannel?: 'sms' | 'email' | null;
+  /** Builder scheduling judgment. Anonymous intake leaves this at false. */
+  requiresMultipleVisits?: boolean;
 }): Promise<CreateLeadResult> {
   const { builderId, category, note, name, email, phone, photos } = input;
   const intakeIp = input.intakeIp ?? null;
@@ -203,6 +205,7 @@ export async function createLead(input: {
       note: note || null,
       status: 'new',
       intake_ip: intakeIp,
+      requires_multiple_visits: input.requiresMultipleVisits === true,
     })
     .select('id')
     .single();

@@ -30,6 +30,10 @@ export type PublicQuote = {
     markup_pct: number;
     customer_name: string | null;
     issued_at: string | null;
+    requires_multiple_visits: boolean;
+    deposit_threshold_cents: number;
+    deposit_percent: number;
+    deposit_amount_cents: number;
   };
   line_items: {
     description: string;
@@ -166,17 +170,38 @@ export async function sendEstimateAsQuote(
  * the same way.
  */
 export function quoteHash(quote: {
-  estimate: { project_summary: string | null; notes: string | null; markup_pct: number };
+  estimate: {
+    project_summary: string | null;
+    notes: string | null;
+    markup_pct: number;
+    requires_multiple_visits?: boolean | null;
+    deposit_percent?: number | null;
+    deposit_amount_cents?: number | null;
+  };
   line_items: PublicQuote['line_items'];
 }): string {
-  const canonical = JSON.stringify({
+  const canonical: Record<string, unknown> = {
     summary: quote.estimate.project_summary ?? '',
     notes: quote.estimate.notes ?? '',
     markup: Number(quote.estimate.markup_pct),
     items: quote.line_items.map(i => [i.description, i.quantity, i.unit, i.unit_cost_cents, i.category]),
     total: quoteTotalCents(quote.line_items, Number(quote.estimate.markup_pct)),
-  });
-  return createHash('sha256').update(canonical).digest('hex');
+  };
+
+  // Preserve hashes for pre-deposit quotes. A zero/default migration should not
+  // make an already accepted document look tampered with.
+  if (
+    Number(quote.estimate.deposit_amount_cents ?? 0) > 0 ||
+    quote.estimate.requires_multiple_visits === true
+  ) {
+    canonical.deposit = [
+      quote.estimate.requires_multiple_visits === true,
+      Number(quote.estimate.deposit_percent ?? 0),
+      Number(quote.estimate.deposit_amount_cents ?? 0),
+    ];
+  }
+
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
 type RpcResult = { ok: boolean; error?: string; already?: boolean; job_id?: string };

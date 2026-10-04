@@ -57,6 +57,7 @@ export async function POST(req: NextRequest) {
     email,
     phone,
     photos: decoded.photos,
+    requiresMultipleVisits: body.requiresMultipleVisits === true,
     rateLimitPerHour: null, // the Builder's own jobs — nothing to throttle
   });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });

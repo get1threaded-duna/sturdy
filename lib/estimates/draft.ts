@@ -2,6 +2,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { applyPriceBook, formatPriceBook, getPriceBook, leakedTaskNames, matchedTaskIds } from '@/lib/pricing/price-book';
 import { markedUpUnitCostCents, parseBands, type MarkupBand } from '@/lib/pricing/materials';
+import { estimateTotalCents } from '@/lib/pricing/total';
+import { calculateDepositCents, DEFAULT_DEPOSIT_POLICY_CENTS } from '@/lib/deposit';
 
 // Stage 3 — draft estimate. Maps a lead's Stage 2 analysis into line items,
 // grounded in the Builder's own rate card first and regional defaults second.
@@ -57,6 +59,9 @@ export type DraftEstimate = {
   markup_pct: number;
   line_items: DraftLineItem[];
   subtotal_cents: number;
+  requires_multiple_visits: boolean;
+  deposit_percent: number;
+  deposit_amount_cents: number;
 };
 
 // Types, enums, required, additionalProperties only — structured outputs reject
@@ -119,6 +124,17 @@ type BuilderRates = {
   materials_markup_bands: unknown;
   zip: string | null;
   output_format: string | null;
+  deposit_threshold_cents: number | null;
+  deposit_percent: number | null;
+};
+
+export type DraftRateOverrides = Partial<BuilderRates>;
+
+export type DraftEstimateOptions = {
+  overrideVisitGate?: boolean;
+  requiresMultipleVisits?: boolean;
+  /** Per-request bridge for the legacy homepage rate card. Pricing logic stays here. */
+  rateOverrides?: DraftRateOverrides;
 };
 
 const dollars = (cents: number) => (cents / 100).toFixed(2);
@@ -409,14 +425,14 @@ export function applyRateCardFloor(
 export async function draftEstimateForLead(
   leadId: string,
   builderId: string,
-  options: { overrideVisitGate?: boolean } = {}
+  options: DraftEstimateOptions = {}
 ): Promise<DraftEstimate> {
   if (!process.env.ANTHROPIC_API_KEY) throw new Error('Estimate drafting is not configured.');
   const supabase = createAdminClient();
 
   const { data: lead } = await supabase
     .from('leads')
-    .select('id, builder_id, category, note, status')
+    .select('id, builder_id, category, note, status, requires_multiple_visits')
     .eq('id', leadId)
     .eq('builder_id', builderId)
     .maybeSingle();
@@ -449,11 +465,14 @@ export async function draftEstimateForLead(
   const { data: builder } = await supabase
     .from('builders')
     .select(
-      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, small_job_min_cents, small_job_max_hours, default_markup_pct, round_to_cents, materials_markup_bands, zip, output_format'
+      'standard_rate_cents, specialty_rate_cents, service_call_min_cents, small_job_min_cents, small_job_max_hours, default_markup_pct, round_to_cents, materials_markup_bands, zip, output_format, deposit_threshold_cents, deposit_percent'
     )
     .eq('id', builderId)
     .maybeSingle();
-  const rates = (builder ?? {}) as Partial<BuilderRates>;
+  const rates = {
+    ...((builder ?? {}) as Partial<BuilderRates>),
+    ...(options.rateOverrides ?? {}),
+  } as Partial<BuilderRates>;
 
   const priceBook = await getPriceBook(builderId);
   const priceBookBlock = formatPriceBook(priceBook);
@@ -711,6 +730,15 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
   }
   const scope_notes = scopeRows.length ? scopeRows.join('\n') : null;
 
+  const requiresMultipleVisits =
+    options.requiresMultipleVisits ?? lead.requires_multiple_visits === true;
+  const totalCents = estimateTotalCents(draft.line_items, Number(markupPct));
+  const deposit = calculateDepositCents(totalCents, requiresMultipleVisits, {
+    thresholdCents:
+      rates.deposit_threshold_cents ?? DEFAULT_DEPOSIT_POLICY_CENTS.thresholdCents,
+    percentage: rates.deposit_percent ?? DEFAULT_DEPOSIT_POLICY_CENTS.percentage,
+  });
+
   const { data: estimate, error: estErr } = await supabase
     .from('estimates')
     .insert({
@@ -720,6 +748,10 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
       notes,
       scope_notes,
       markup_pct: markupPct,
+      requires_multiple_visits: requiresMultipleVisits,
+      deposit_threshold_cents: deposit.thresholdCents,
+      deposit_percent: deposit.percentage,
+      deposit_amount_cents: deposit.amountCents,
       status: 'draft', // approval gate — never 'final' from here
     })
     .select('id')
@@ -749,7 +781,7 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
 
   await supabase
     .from('leads')
-    .update({ status: 'estimated' })
+    .update({ status: 'estimated', requires_multiple_visits: requiresMultipleVisits })
     .eq('id', leadId)
     .eq('builder_id', builderId);
 
@@ -780,5 +812,8 @@ LOW-CONFIDENCE READ: the photos did not clearly establish this job, and the cont
     markup_pct: Number(markupPct),
     line_items: draft.line_items,
     subtotal_cents,
+    requires_multiple_visits: requiresMultipleVisits,
+    deposit_percent: deposit.percentage,
+    deposit_amount_cents: deposit.amountCents,
   };
 }

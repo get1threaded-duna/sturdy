@@ -9,12 +9,17 @@ import {
 import { formatPhone } from '@/lib/format';
 import { serializeDraft, parseDraft } from '@/lib/draft';
 import { RATE_CARD_DEFAULTS, parseRateCard, buildRateCardPayload } from '@/lib/rate-card';
-import { saveEstimate, loadLatestEstimate, updateEstimateCustomerName } from '@/lib/estimates/store';
 import { deliverPdf, pdfFilename } from '@/lib/deliver-pdf';
 import { calculateDeposit } from '@/lib/deposit';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Photo = { file: File; preview: string };
+
+const QUICK_CATEGORIES = [
+  'Plumbing', 'Drywall or ceiling', 'Roof or gutters', 'Deck or fence',
+  'Kitchen or bath', 'Flooring', 'Doors or windows', 'Electrical',
+  'Painting', 'Something else',
+];
 
 // ── Design tokens ────────────────────────────────────────────────────────────
 const C = {
@@ -262,6 +267,7 @@ export default function Home() {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
   const [textNotes, setTextNotes] = useState('');
+  const [workCategory, setWorkCategory] = useState('Something else');
   const [isGenerating, setIsGenerating] = useState(false);
   const [sendSuccess, setSendSuccess] = useState(false);
   const [estimate, setEstimate] = useState<EstimateResult | null>(null);
@@ -270,28 +276,6 @@ export default function Home() {
   const [customerName, setCustomerName] = useState('');
   const [requiresMultipleVisits, setRequiresMultipleVisits] = useState(false);
   const [docType, setDocType] = useState<'estimate' | 'invoice'>('estimate');
-  const [savedEstimateId, setSavedEstimateId] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    loadLatestEstimate()
-      .then(res => {
-        if (!cancelled && res) {
-          setEstimate(res.estimate);
-          setMarkup(res.markup || 30);
-          setCustomerName(res.customerName);
-          setRequiresMultipleVisits(false);
-          setSavedEstimateId(res.id);
-        }
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  const persistCustomerName = () => {
-    if (savedEstimateId) void updateEstimateCustomerName(savedEstimateId, customerName);
-  };
-
   // ── Edit mode + draft persistence ─────────────────────────────────────────────
   const [editMode, setEditMode] = useState(false);
   const [edit, setEdit] = useState<EditDraft | null>(null);
@@ -474,8 +458,7 @@ export default function Home() {
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  const canSubmit = !isRecording && !isTranscribing && !isGenerating &&
-    (photos.length > 0 || transcript.length > 0 || textNotes.trim().length > 0);
+  const canSubmit = !isRecording && !isTranscribing && !isGenerating && photos.length > 0;
 
   // Photo handlers
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -530,40 +513,58 @@ export default function Home() {
   const clearAudio = () => { setAudioBlob(null); setTranscript(''); setTranscribeError(null); setRecDur(0); };
 
   const handleGenerate = async () => {
-    Hx.soft(); setIsGenerating(true); setGenerateError(null); setEstimate(null); setSent(false);
+    Hx.soft(); setIsGenerating(true); setGenerateError(null); setSent(false);
     try {
-      const rcPayload = buildRateCardPayload(rateCard);
-      const res = await fetch('/api/generate-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript, textNotes, rateCard: rcPayload }) });
+      // Quick Estimate is now only a front door. Photos + notes become a real
+      // lead, then the same vision + price-book estimator used everywhere else
+      // does the pricing. There is no second AI pricing route anymore.
+      const photoData = await Promise.all(photos.map(p => compressImage(p.file)));
+      const note = [
+        transcript ? `Voice note: ${transcript}` : '',
+        textNotes.trim(),
+      ].filter(Boolean).join('\n\n');
+
+      const res = await fetch('/api/quick-estimate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: workCategory,
+          note,
+          photos: photoData.map(dataUrl => ({ kind: 'context', dataUrl })),
+          requiresMultipleVisits,
+          rateCard: buildRateCardPayload(rateCard),
+        }),
+      });
       const r = await res.json();
-      if (r.estimate) {
-        Hx.success();
-        setEstimate(r.estimate);
-        setSavedEstimateId(null);
-        saveEstimate(r.estimate, markup, customerName)
-          .then(id => { if (id) setSavedEstimateId(id); })
-          .catch(() => {});
+
+      if (res.status === 401) {
+        window.location.assign('/login');
+        return;
       }
-      else {
-        // The server classifies the failure and sends back something already
-        // safe to show, plus whether pressing Generate again can help. The old
-        // code here rewrote every technical-looking error as "busy moment",
-        // which told a Builder to retry forever against a rejected API key.
-        // The regex is kept as a backstop for older responses and for anything
-        // that reaches here without having been classified.
-        const looksTechnical = /[{}"]|error_type|overloaded_error|request_id/i.test(r.error || '');
-        const msg = r.error && !looksTechnical
-          ? r.error
-          : "Sturdy hit a busy moment. Tap Generate again — your photos and voice note are saved.";
-        setGenerateError(msg);
+      // Once the lead exists, the Leads workspace is the safest recovery point:
+      // it keeps the photos and lets the Builder retry analysis or drafting.
+      if (!res.ok) {
+        if (r.leadId) {
+          window.location.assign(`/leads/${encodeURIComponent(r.leadId)}`);
+          return;
+        }
+        setGenerateError(r.error || 'Could not start this estimate. Try again.');
+        return;
       }
-    } catch { setGenerateError('Network error. Try again.'); }
-    finally { setIsGenerating(false); }
+
+      Hx.success();
+      window.location.assign(`/leads/${encodeURIComponent(r.leadId)}`);
+    } catch {
+      setGenerateError('Network error. Try again.');
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const resetAll = () => {
     photos.forEach(p => URL.revokeObjectURL(p.preview));
     setPhotos([]); setAudioBlob(null); setTranscript(''); setTextNotes('');
-    setEstimate(null); setGenerateError(null); setRecDur(0); setMarkup(30); setCustomerName(''); setRequiresMultipleVisits(false); setSavedEstimateId(null);
+    setEstimate(null); setGenerateError(null); setRecDur(0); setMarkup(30); setCustomerName(''); setRequiresMultipleVisits(false);
     setEditMode(false); setEdit(null); setDiscardArm(false); setSent(false);
   };
 
@@ -961,7 +962,7 @@ export default function Home() {
           <Label>Customer</Label>
           <input type="text" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Client name — appears on the estimate"
             style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 13, fontFamily: F.body, padding: '11px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
-            onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => { e.target.style.borderColor = C.border; persistCustomerName(); }} />
+            onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => { e.target.style.borderColor = C.border; }} />
         </div>
         <div style={{ marginBottom: 4, animation: `fadeUp ${DUR.standard} ${SPRING.enter} 0.15s both` }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
@@ -1312,6 +1313,23 @@ export default function Home() {
             ↺ Resume last estimate
           </PressButton>
         )}
+        {/* Work type — keeps Leads useful without turning Quick Estimate into a long form */}
+        <div style={{ marginBottom: 18, animation: 'fadeUp 0.3s ease 0.04s both' }}>
+          <Label>Work type</Label>
+          <select
+            value={workCategory}
+            onChange={e => setWorkCategory(e.target.value)}
+            style={{
+              width: '100%', background: C.surf, border: `1px solid ${C.border}`,
+              borderRadius: 10, color: C.text, fontSize: 14, fontFamily: F.body,
+              padding: '12px 14px', outline: 'none',
+            }}
+          >
+            {QUICK_CATEGORIES.map(category => (
+              <option key={category} value={category}>{category}</option>
+            ))}
+          </select>
+        </div>
         {/* Photos */}
         <div style={{ marginBottom: 22, animation: 'fadeUp 0.35s ease 0.08s both' }}>
           <Label>Photos ({photos.length}/4)</Label>

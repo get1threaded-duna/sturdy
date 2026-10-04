@@ -38,7 +38,7 @@ export const parseRateCard = (raw: string | null): RateCardForm | null => {
   }
 };
 
-// What the generate-estimate API receives — empty form fields become
+// What the Quick Estimate bridge receives — empty form fields become
 // undefined so the prompt only mentions rates the contractor actually set.
 export type RateCardPayload = {
   businessName?: string;
@@ -47,6 +47,8 @@ export type RateCardPayload = {
   specialtyRate?: number;
   serviceCallMin?: number;
   defaultMarkup?: number;
+  depositThreshold?: number;
+  depositPercent?: number;
   roundTo?: number;
   outputFormat: string;
 };
@@ -58,6 +60,8 @@ export const buildRateCardPayload = (rc: RateCardForm): RateCardPayload => ({
   specialtyRate: rc.specialtyRate ? Number(rc.specialtyRate) : undefined,
   serviceCallMin: rc.serviceCallMin ? Number(rc.serviceCallMin) : undefined,
   defaultMarkup: rc.defaultMarkup ? Number(rc.defaultMarkup) : undefined,
+  depositThreshold: rc.depositThreshold ? Number(rc.depositThreshold) : undefined,
+  depositPercent: rc.depositPercent ? Number(rc.depositPercent) : undefined,
   roundTo: rc.roundTo ? Number(rc.roundTo) : undefined,
   outputFormat: rc.outputFormat,
 });

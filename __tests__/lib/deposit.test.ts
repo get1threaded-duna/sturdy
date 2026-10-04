@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { calculateDeposit, DEFAULT_DEPOSIT_POLICY } from '@/lib/deposit';
+import {
+  calculateDeposit,
+  calculateDepositCents,
+  DEFAULT_DEPOSIT_POLICY,
+} from '@/lib/deposit';
 
 describe('calculateDeposit', () => {
   it('requires a deposit when the estimate is over the threshold', () => {
@@ -31,6 +35,17 @@ describe('calculateDeposit', () => {
 
   it('rounds to cents deterministically', () => {
     expect(calculateDeposit(333.33, true).amount).toBe(166.67);
+  });
+
+  it('uses the exact same rule in integer cents for persisted quotes', () => {
+    expect(calculateDepositCents(91_000, false)).toMatchObject({
+      required: true,
+      amountCents: 45_500,
+      thresholdCents: 50_000,
+      percentage: 50,
+    });
+    expect(calculateDepositCents(50_000, false).required).toBe(false);
+    expect(calculateDepositCents(47_500, true).amountCents).toBe(23_750);
   });
 
   it('falls back safely for invalid policy values', () => {

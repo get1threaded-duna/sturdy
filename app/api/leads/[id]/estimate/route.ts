@@ -24,16 +24,26 @@ export async function POST(request: Request, context: RouteContext<'/api/leads/[
   // Overriding the site-visit gate is an explicit, per-request Builder decision,
   // so it must be asked for — never a default, and never inferred.
   let overrideVisitGate = false;
+  let requiresMultipleVisits: boolean | undefined;
   try {
-    const body = (await request.json()) as { overrideVisitGate?: unknown };
+    const body = (await request.json()) as {
+      overrideVisitGate?: unknown;
+      requiresMultipleVisits?: unknown;
+    };
     overrideVisitGate = body?.overrideVisitGate === true;
+    if (typeof body?.requiresMultipleVisits === 'boolean') {
+      requiresMultipleVisits = body.requiresMultipleVisits;
+    }
   } catch {
     // No body is the ordinary case: draft normally.
   }
 
   const { id } = await context.params;
   try {
-    const draft = await draftEstimateForLead(id, builder.id, { overrideVisitGate });
+    const draft = await draftEstimateForLead(id, builder.id, {
+      overrideVisitGate,
+      requiresMultipleVisits,
+    });
     // The lead is now 'estimated' and carries a value. Both drive the Builder's
     // Airtable GO/NO-GO view, so push them after the response rather than
     // leaving that view reading "New" until he retypes it.
