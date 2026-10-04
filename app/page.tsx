@@ -571,8 +571,8 @@ export default function Home() {
   const total = withMarkup(subtotal);
   const reviewTotal = withMarkup(editMode ? editSubtotal : subtotal);
   const deposit = calculateDeposit(reviewTotal, requiresMultipleVisits, {
-    threshold: Number(rateCard.depositThreshold) || 500,
-    percentage: Number(rateCard.depositPercent) || 50,
+    threshold: rateCard.depositThreshold === '' ? 500 : Number(rateCard.depositThreshold),
+    percentage: rateCard.depositPercent === '' ? 50 : Number(rateCard.depositPercent),
   });
 
   const generatePDF = () => {
@@ -624,6 +624,11 @@ export default function Home() {
     y += 2; doc.setDrawColor(20, 24, 32); doc.setLineWidth(0.6); doc.line(20, y, W - 20, y); y += 9;
     doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(30);
     doc.text(isInvoice ? 'Amount Due' : 'Total Estimate', 22, y); doc.text(`$${total.toFixed(2)}`, W - 20, y, { align: 'right' });
+    if (!isInvoice && deposit.required) {
+      y += 7; doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(192, 86, 33);
+      doc.text(`Deposit required before scheduling (${deposit.percentage}%):`, 22, y);
+      doc.text(`$${deposit.amount.toFixed(2)}`, W - 20, y, { align: 'right' });
+    }
     y += 6; doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(150);
     doc.text(isInvoice ? 'Payment due within 30 days of the date above.' : 'Valid for 30 days from the date above.', 22, y);
     if (estimate.notes) {
@@ -1110,13 +1115,19 @@ export default function Home() {
             ))}
           </div>
         )}
-        <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '16px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, animation: `springIn ${DUR.deliberate} ${SPRING.bounce} 0.42s both` }}>
+        <div style={{ background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, padding: '16px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: docType === 'estimate' && deposit.required ? 8 : 20, animation: `springIn ${DUR.deliberate} ${SPRING.bounce} 0.42s both` }}>
           <div>
             <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: 3, textTransform: 'uppercase' as const, color: C.faint, marginBottom: 3 }}>{docType === 'invoice' ? 'Amount Due' : 'Total Estimate'}</div>
             <div style={{ fontFamily: F.mono, fontSize: 10, color: C.elev }}>incl. {markup}% on ${(editMode ? editSubtotal : subtotal).toFixed(2)}</div>
           </div>
-          <span style={{ fontFamily: F.display, fontSize: 44, color: C.orange, letterSpacing: 1, lineHeight: 1, animation: `totalPop ${DUR.deliberate} ${SPRING.bounce} 0.48s both` }}>${Math.round(withMarkup(editMode ? editSubtotal : subtotal)).toLocaleString()}</span>
+          <span style={{ fontFamily: F.display, fontSize: 44, color: C.orange, letterSpacing: 1, lineHeight: 1, animation: `totalPop ${DUR.deliberate} ${SPRING.bounce} 0.48s both` }}>${Math.round(reviewTotal).toLocaleString()}</span>
         </div>
+        {docType === 'estimate' && deposit.required && (
+          <div style={{ background: C.orangeDim, border: `1px solid rgba(192,86,33,0.35)`, borderRadius: 10, padding: '11px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+            <span style={{ fontFamily: F.mono, fontSize: 10, color: C.orange, letterSpacing: 0.4 }}>Deposit required before scheduling ({deposit.percentage}%)</span>
+            <span style={{ fontFamily: F.mono, fontSize: 14, fontWeight: 700, color: C.orange }}>${deposit.amount.toFixed(2)}</span>
+          </div>
+        )}
       </div>
       <div style={{ position: 'fixed', bottom: kbH, left: 0, right: 0, background: 'rgba(8,10,13,0.95)', backdropFilter: 'blur(14px)', borderTop: `1px solid ${C.border}`, padding: '14px 20px', transition: `bottom ${DUR.standard} ${SPRING.enter}` }}>
         <div style={{ maxWidth: 480, margin: '0 auto' }}>
@@ -1363,6 +1374,14 @@ export default function Home() {
           <textarea value={textNotes} onChange={e => setTextNotes(e.target.value)} placeholder="Anything the voice note missed..." rows={3}
             style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 10, color: C.text, fontSize: 13, fontFamily: F.body, padding: '12px 14px', outline: 'none', resize: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
             onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => e.target.style.borderColor = C.border} />
+        </div>
+        <div style={{ marginBottom: 22, animation: 'fadeUp 0.35s ease 0.3s both' }}>
+          <Label>Scheduling</Label>
+          <p style={{ fontSize: 13, color: C.muted, margin: '0 0 10px' }}>Can this be finished in one trip?</p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <PressButton onClick={() => setRequiresMultipleVisits(false)} style={{ flex: 1, padding: '11px 0', background: !requiresMultipleVisits ? C.blueDim : C.surf, border: `1px solid ${!requiresMultipleVisits ? C.blue : C.border}`, borderRadius: 8, color: !requiresMultipleVisits ? C.blue : C.muted, fontFamily: F.mono, fontSize: 12 }}>YES · ONE TRIP</PressButton>
+            <PressButton onClick={() => setRequiresMultipleVisits(true)} style={{ flex: 1, padding: '11px 0', background: requiresMultipleVisits ? C.orangeDim : C.surf, border: `1px solid ${requiresMultipleVisits ? C.orange : C.border}`, borderRadius: 8, color: requiresMultipleVisits ? C.orange : C.muted, fontFamily: F.mono, fontSize: 12 }}>NO · MULTI-VISIT</PressButton>
+          </div>
         </div>
         {generateError && (
           <div style={{ background: 'rgba(192,86,33,0.08)', border: `1px solid ${C.orange}`, borderRadius: 8, padding: '10px 14px', marginBottom: 16, animation: 'fadeUp 0.25s ease' }}>
