@@ -12,7 +12,6 @@ import { RATE_CARD_DEFAULTS, parseRateCard, buildRateCardPayload } from '@/lib/r
 import { saveEstimate, loadLatestEstimate, updateEstimateCustomerName } from '@/lib/estimates/store';
 import { deliverPdf, pdfFilename } from '@/lib/deliver-pdf';
 import { calculateDeposit } from '@/lib/deposit';
-import { calculateDeposit } from '@/lib/deposit';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Photo = { file: File; preview: string };
@@ -363,7 +362,7 @@ export default function Home() {
         setEstimate(d.estimate);
         setMarkup(d.markup);
         setCustomerName(d.customerName);
-        setRequiresMultipleVisits(d.requiresMultipleVisits);
+        setRequiresMultipleVisits(d.requiresMultipleVisits === true);
         setSent(false);
         Hx.progress(); // "Moving forward"
       }
@@ -565,18 +564,12 @@ export default function Home() {
     photos.forEach(p => URL.revokeObjectURL(p.preview));
     setPhotos([]); setAudioBlob(null); setTranscript(''); setTextNotes('');
     setEstimate(null); setGenerateError(null); setRecDur(0); setMarkup(30); setCustomerName(''); setRequiresMultipleVisits(false); setSavedEstimateId(null);
-    setRequiresMultipleVisits(false);
     setEditMode(false); setEdit(null); setDiscardArm(false); setSent(false);
   };
 
   const withMarkup = (cost: number) => applyMarkup(cost, markup);
   const subtotal = estimate ? estimateSubtotal(estimate.line_items) : 0;
   const total = withMarkup(subtotal);
-  const displayTotal = withMarkup(editMode ? editSubtotal : subtotal);
-  const deposit = calculateDeposit(displayTotal, requiresMultipleVisits, {
-    threshold: Number(rateCard.depositThreshold || '500'),
-    percentage: Number(rateCard.depositPercent || '50'),
-  });
   const reviewTotal = withMarkup(editMode ? editSubtotal : subtotal);
   const deposit = calculateDeposit(reviewTotal, requiresMultipleVisits, {
     threshold: rateCard.depositThreshold === '' ? 500 : Number(rateCard.depositThreshold),
@@ -1238,8 +1231,6 @@ export default function Home() {
               ['serviceCallMin', 'Service call minimum ($)', '125', 'number'],
               ['defaultMarkup', 'Default markup (%)', '30', 'number'],
               ['depositThreshold', 'Deposit threshold ($)', '500', 'number'],
-              ['depositPercent', 'Deposit required (%)', '50', 'number'],
-              ['depositThreshold', 'Deposit threshold ($)', '500', 'number'],
               ['depositPercent', 'Deposit amount (%)', '50', 'number'],
             ] as const).map(([key, label, ph, type]) => (
               <div key={key} style={{ marginBottom: 18 }}>
@@ -1377,14 +1368,6 @@ export default function Home() {
               <PressButton onClick={clearAudio} style={{ background: 'none', border: 'none', color: C.faint, fontSize: 12, fontFamily: F.mono, letterSpacing: 1, padding: '2px 0', textAlign: 'left' as const, textDecoration: 'underline' }}>Re-record</PressButton>
             </div>
           )}
-        </div>
-        {/* Visit count — deterministic deposit trigger, never delegated to AI */}
-        <div style={{ marginBottom: 22, animation: 'fadeUp 0.35s ease 0.22s both' }}>
-          <Label>Can this be finished in one trip?</Label>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <PressButton onClick={() => setRequiresMultipleVisits(false)} style={{ flex: 1, padding: '12px 10px', background: !requiresMultipleVisits ? C.blueDim : C.surf, border: `1px solid ${!requiresMultipleVisits ? C.blue : C.border}`, borderRadius: 9, color: !requiresMultipleVisits ? C.blue : C.muted, fontFamily: F.mono, fontSize: 11, letterSpacing: 1 }}>YES · ONE TRIP</PressButton>
-            <PressButton onClick={() => setRequiresMultipleVisits(true)} style={{ flex: 1, padding: '12px 10px', background: requiresMultipleVisits ? C.orangeDim : C.surf, border: `1px solid ${requiresMultipleVisits ? C.orange : C.border}`, borderRadius: 9, color: requiresMultipleVisits ? C.orange : C.muted, fontFamily: F.mono, fontSize: 11, letterSpacing: 1 }}>NO · RETURN TRIP</PressButton>
-          </div>
         </div>
         {/* Notes */}
         <div style={{ marginBottom: 22, animation: 'fadeUp 0.35s ease 0.24s both' }}>
