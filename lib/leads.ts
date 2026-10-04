@@ -35,6 +35,7 @@ export type LeadDetail = {
   note: string | null;
   status: string;
   created_at: string;
+  requires_multiple_visits: boolean;
   client: { name: string | null; email: string | null; phone: string | null } | null;
   photos: LeadPhoto[];
   analysis: {
@@ -101,6 +102,10 @@ export type LeadEstimate = {
   markup_pct: number;
   status: string;
   created_at: string;
+  requires_multiple_visits: boolean;
+  deposit_threshold_cents: number;
+  deposit_percent: number;
+  deposit_amount_cents: number;
   line_items: {
     id: string;
     category: string;
@@ -223,7 +228,7 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
 
   const { data: lead } = await supabase
     .from('leads')
-    .select('id, category, note, status, created_at, clients(name, email, phone)')
+    .select('id, category, note, status, created_at, requires_multiple_visits, clients(name, email, phone)')
     .eq('id', id)
     .maybeSingle();
   if (!lead) return null; // absent, or RLS says it isn't this Builder's
@@ -248,6 +253,7 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
 
   const l = lead as unknown as {
     id: string; category: string | null; note: string | null; status: string; created_at: string;
+    requires_multiple_visits: boolean;
     clients: { name: string | null; email: string | null; phone: string | null } | null;
   };
 
@@ -264,6 +270,7 @@ export async function getLead(id: string): Promise<LeadDetail | null> {
     note: l.note,
     status: l.status,
     created_at: l.created_at,
+    requires_multiple_visits: l.requires_multiple_visits === true,
     client: l.clients,
     photos,
     analysis: (analysis as LeadDetail['analysis']) ?? null,
@@ -309,7 +316,7 @@ async function getLeadEstimate(leadId: string): Promise<LeadEstimate | null> {
 
   const { data: estimate, error } = await supabase
     .from('estimates')
-    .select('id, project_summary, notes, scope_notes, markup_pct, status, created_at')
+    .select('id, project_summary, notes, scope_notes, markup_pct, status, created_at, requires_multiple_visits, deposit_threshold_cents, deposit_percent, deposit_amount_cents')
     .eq('lead_id', leadId)
     .order('created_at', { ascending: false })
     .limit(1)

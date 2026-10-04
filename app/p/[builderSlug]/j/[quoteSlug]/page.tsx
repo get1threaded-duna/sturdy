@@ -86,6 +86,20 @@ export default async function PublicQuotePage({
           {/* Tabular numerals: money should line up, per the design system. */}
           <span className="quote-total-value">{formatMoney(total)}</span>
         </div>
+        {Number(estimate.deposit_amount_cents ?? 0) > 0 ? (
+          <div
+            style={{
+              marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)',
+              display: 'flex', justifyContent: 'space-between', gap: 12,
+              fontSize: 14, color: 'var(--muted)',
+            }}
+          >
+            <span>{Number(estimate.deposit_percent)}% deposit required before scheduling</span>
+            <strong style={{ color: 'var(--ink)', whiteSpace: 'nowrap' }}>
+              {formatMoney(Number(estimate.deposit_amount_cents))}
+            </strong>
+          </div>
+        ) : null}
       </section>
 
       {estimate.notes ? (

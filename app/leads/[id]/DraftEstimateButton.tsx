@@ -10,6 +10,7 @@ export function DraftEstimateButton({
   disabled,
   disabledReason,
   needsVisit,
+  initialRequiresMultipleVisits = false,
 }: {
   leadId: string;
   hasEstimate: boolean;
@@ -17,10 +18,12 @@ export function DraftEstimateButton({
   disabledReason?: string;
   /** The read asked for a site visit. The Builder may still price it. */
   needsVisit?: boolean;
+  initialRequiresMultipleVisits?: boolean;
 }) {
   const router = useRouter();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
+  const [requiresMultipleVisits, setRequiresMultipleVisits] = useState(initialRequiresMultipleVisits);
 
   async function run(overrideVisitGate = false) {
     setRunning(true);
@@ -29,7 +32,7 @@ export function DraftEstimateButton({
       const response = await fetch(`/api/leads/${encodeURIComponent(leadId)}/estimate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ overrideVisitGate }),
+        body: JSON.stringify({ overrideVisitGate, requiresMultipleVisits }),
       });
       if (!response.ok) throw new Error(await readError(response, 'Could not draft an estimate.'));
       router.refresh();
@@ -41,6 +44,40 @@ export function DraftEstimateButton({
   }
 
   const off = Boolean(disabled) || running;
+
+      <div style={{ marginTop: 12 }}>
+        <p style={{ color: '#8899AA', fontSize: 11, margin: '0 0 7px' }}>Can this job be finished in one trip?</p>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            type="button"
+            onClick={() => setRequiresMultipleVisits(false)}
+            disabled={running}
+            style={{
+              flex: 1, padding: '7px 8px', borderRadius: 7,
+              border: `1px solid ${!requiresMultipleVisits ? '#4A90D9' : '#1E2530'}`,
+              background: !requiresMultipleVisits ? 'rgba(74,144,217,.12)' : 'none',
+              color: !requiresMultipleVisits ? '#4A90D9' : '#8899AA',
+              fontSize: 10, letterSpacing: 1, cursor: running ? 'wait' : 'pointer',
+            }}
+          >
+            YES · ONE TRIP
+          </button>
+          <button
+            type="button"
+            onClick={() => setRequiresMultipleVisits(true)}
+            disabled={running}
+            style={{
+              flex: 1, padding: '7px 8px', borderRadius: 7,
+              border: `1px solid ${requiresMultipleVisits ? '#D9A24A' : '#1E2530'}`,
+              background: requiresMultipleVisits ? 'rgba(217,162,74,.10)' : 'none',
+              color: requiresMultipleVisits ? '#D9A24A' : '#8899AA',
+              fontSize: 10, letterSpacing: 1, cursor: running ? 'wait' : 'pointer',
+            }}
+          >
+            NO · MULTI-VISIT
+          </button>
+        </div>
+      </div>
 
   // A read that asked for a site visit still gets a way through — the Builder
   // knows things the photos don't show. Deliberately the quieter, outlined

@@ -92,6 +92,37 @@ describe('quoteHash', () => {
     expect(quoteHash(noted)).not.toBe(quoteHash(quote));
   });
 
+  it('pins a required deposit, but keeps legacy zero-deposit hashes stable', () => {
+    const legacy = quoteHash(quote);
+    const zeroDeposit = {
+      ...quote,
+      estimate: {
+        ...quote.estimate,
+        requires_multiple_visits: false,
+        deposit_percent: 50,
+        deposit_amount_cents: 0,
+      },
+    };
+    expect(quoteHash(zeroDeposit)).toBe(legacy);
+
+    const withDeposit = {
+      ...quote,
+      estimate: {
+        ...quote.estimate,
+        requires_multiple_visits: true,
+        deposit_percent: 50,
+        deposit_amount_cents: 6240,
+      },
+    };
+    expect(quoteHash(withDeposit)).not.toBe(legacy);
+
+    const changedDeposit = {
+      ...withDeposit,
+      estimate: { ...withDeposit.estimate, deposit_amount_cents: 7000 },
+    };
+    expect(quoteHash(changedDeposit)).not.toBe(quoteHash(withDeposit));
+  });
+
   it('changes when a line is added', () => {
     const extra = structuredClone(quote);
     extra.line_items.push({
