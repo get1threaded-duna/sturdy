@@ -4,6 +4,7 @@ export type Draft = {
   estimate: EstimateResult;
   markup: number;
   customerName: string;
+  requiresMultipleVisits: boolean;
 };
 
 export const serializeDraft = (draft: Draft) =>
@@ -20,6 +21,7 @@ export const parseDraft = (raw: string | null): Draft | null => {
       estimate: d.estimate,
       markup: typeof d.markup === 'number' ? d.markup : 30,
       customerName: d.customerName || '',
+      requiresMultipleVisits: d.requiresMultipleVisits === true,
     };
   } catch {
     return null;
