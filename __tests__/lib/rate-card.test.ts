@@ -44,6 +44,8 @@ describe('buildRateCardPayload', () => {
       specialtyRate: undefined,
       serviceCallMin: undefined,
       defaultMarkup: 30, // default markup is real pricing policy and must reach the API
+      depositThreshold: 500,
+      depositPercent: 50,
       roundTo: 25, // default '25' is a real value the API should see
       outputFormat: 'scope_grouped',
     });
@@ -58,6 +60,8 @@ describe('buildRateCardPayload', () => {
       specialtyRate: '140.5',
       serviceCallMin: '150',
       defaultMarkup: '35',
+      depositThreshold: '750',
+      depositPercent: '40',
       roundTo: '10',
       outputFormat: 'itemized',
     });
@@ -68,6 +72,8 @@ describe('buildRateCardPayload', () => {
       specialtyRate: 140.5,
       serviceCallMin: 150,
       defaultMarkup: 35,
+      depositThreshold: 750,
+      depositPercent: 40,
       roundTo: 10,
       outputFormat: 'itemized',
     });
