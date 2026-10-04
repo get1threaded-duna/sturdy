@@ -4,7 +4,7 @@ export type Draft = {
   estimate: EstimateResult;
   markup: number;
   customerName: string;
-  requiresMultipleVisits: boolean;
+  requiresMultipleVisits?: boolean;
 };
 
 export const serializeDraft = (draft: Draft) =>
