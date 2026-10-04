@@ -21,6 +21,8 @@ describe('parseRateCard', () => {
     // fields the old card never had keep their defaults
     expect(old.defaultMarkup).toBe('30');
     expect(old.roundTo).toBe('25');
+    expect(old.depositThreshold).toBe('500');
+    expect(old.depositPercent).toBe('50');
     expect(old.outputFormat).toBe('scope_grouped');
     expect(old.town).toBe('');
     expect(old.license).toBe('');
@@ -41,6 +43,7 @@ describe('buildRateCardPayload', () => {
       standardRate: undefined,
       specialtyRate: undefined,
       serviceCallMin: undefined,
+      defaultMarkup: 30, // default markup is real pricing policy and must reach the API
       roundTo: 25, // default '25' is a real value the API should see
       outputFormat: 'scope_grouped',
     });
@@ -54,6 +57,7 @@ describe('buildRateCardPayload', () => {
       standardRate: '95',
       specialtyRate: '140.5',
       serviceCallMin: '150',
+      defaultMarkup: '35',
       roundTo: '10',
       outputFormat: 'itemized',
     });
@@ -63,6 +67,7 @@ describe('buildRateCardPayload', () => {
       standardRate: 95,
       specialtyRate: 140.5,
       serviceCallMin: 150,
+      defaultMarkup: 35,
       roundTo: 10,
       outputFormat: 'itemized',
     });
