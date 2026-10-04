@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     // ── Build the rate-card context block (the FORGE brain) ──────────────────
     const rc = rateCard || {};
     const scopeGrouped = rc.outputFormat !== 'itemized'; // scope-grouped is the default
-    const hasRates = rc.standardRate || rc.serviceCallMin || rc.zip;
+    const hasRates = rc.standardRate || rc.serviceCallMin || rc.defaultMarkup || rc.zip;
 
     const rateContext = hasRates ? `
 THIS CONTRACTOR'S RATES — quote using THESE, not generic averages:
@@ -47,8 +47,9 @@ ${rc.businessName ? `- Business: ${rc.businessName}` : ''}
 ${rc.zip ? `- Market: ZIP ${rc.zip}. Price for THIS regional market (labor and materials vary widely by region — use local rates, not national averages).` : ''}
 ${rc.standardRate ? `- Standard labor rate: $${rc.standardRate}/hr` : ''}
 ${rc.specialtyRate ? `- Specialty/skilled labor rate: $${rc.specialtyRate}/hr (use for electrical, HVAC diagnosis, finish carpentry, anything requiring a licensed or skilled hand)` : ''}
-${rc.serviceCallMin ? `- Service call minimum: $${rc.serviceCallMin} (the floor for showing up — no estimate should total less than this)` : ''}
-${rc.roundTo ? `- Round each line total to the nearest $${rc.roundTo} for clean, professional numbers.` : ''}
+${rc.serviceCallMin ? `- Service call minimum: ${rc.serviceCallMin} (the floor for showing up — no estimate should total less than this)` : ''}
+${rc.defaultMarkup != null ? `- Pricing markup: ${rc.defaultMarkup}%. IMPORTANT: return pre-markup line costs. The app applies this percentage deterministically after generation, exactly once.` : ''}
+${rc.roundTo ? `- Round each line total to the nearest ${rc.roundTo} for clean, professional numbers.` : ''}
 `.trim() : '';
 
     const formatRule = scopeGrouped
