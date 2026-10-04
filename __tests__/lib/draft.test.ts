@@ -11,6 +11,7 @@ const draft: Draft = {
   },
   markup: 25,
   customerName: 'Dana',
+  requiresMultipleVisits: true,
 };
 
 describe('parseDraft', () => {
@@ -41,5 +42,9 @@ describe('parseDraft', () => {
 
   it('defaults a missing customer name to an empty string', () => {
     expect(parseDraft(JSON.stringify({ estimate: draft.estimate }))!.customerName).toBe('');
+  });
+
+  it('defaults the multi-visit trigger to false for older drafts', () => {
+    expect(parseDraft(JSON.stringify({ estimate: draft.estimate }))!.requiresMultipleVisits).toBe(false);
   });
 });

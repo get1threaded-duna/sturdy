@@ -9,6 +9,8 @@ export type RateCardForm = {
   specialtyRate: string;
   serviceCallMin: string;
   defaultMarkup: string;
+  depositThreshold: string;
+  depositPercent: string;
   roundTo: string;
   outputFormat: string;
   logo: string;
@@ -19,7 +21,8 @@ export type RateCardForm = {
 
 export const RATE_CARD_DEFAULTS: RateCardForm = {
   businessName: '', phone: '', email: '', zip: '', standardRate: '', specialtyRate: '',
-  serviceCallMin: '', defaultMarkup: '30', roundTo: '25', outputFormat: 'scope_grouped',
+  serviceCallMin: '', defaultMarkup: '30', depositThreshold: '500', depositPercent: '50',
+  roundTo: '25', outputFormat: 'scope_grouped',
   logo: '', logoRatio: '', town: '', license: '',
 };
 
@@ -43,6 +46,7 @@ export type RateCardPayload = {
   standardRate?: number;
   specialtyRate?: number;
   serviceCallMin?: number;
+  defaultMarkup?: number;
   roundTo?: number;
   outputFormat: string;
 };
@@ -53,6 +57,7 @@ export const buildRateCardPayload = (rc: RateCardForm): RateCardPayload => ({
   standardRate: rc.standardRate ? Number(rc.standardRate) : undefined,
   specialtyRate: rc.specialtyRate ? Number(rc.specialtyRate) : undefined,
   serviceCallMin: rc.serviceCallMin ? Number(rc.serviceCallMin) : undefined,
+  defaultMarkup: rc.defaultMarkup ? Number(rc.defaultMarkup) : undefined,
   roundTo: rc.roundTo ? Number(rc.roundTo) : undefined,
   outputFormat: rc.outputFormat,
 });
