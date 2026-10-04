@@ -11,6 +11,7 @@ import { serializeDraft, parseDraft } from '@/lib/draft';
 import { RATE_CARD_DEFAULTS, parseRateCard, buildRateCardPayload } from '@/lib/rate-card';
 import { saveEstimate, loadLatestEstimate, updateEstimateCustomerName } from '@/lib/estimates/store';
 import { deliverPdf, pdfFilename } from '@/lib/deliver-pdf';
+import { calculateDeposit } from '@/lib/deposit';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Photo = { file: File; preview: string };
@@ -267,6 +268,7 @@ export default function Home() {
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [markup, setMarkup] = useState(30);
   const [customerName, setCustomerName] = useState('');
+  const [requiresMultipleVisits, setRequiresMultipleVisits] = useState(false);
   const [docType, setDocType] = useState<'estimate' | 'invoice'>('estimate');
   const [savedEstimateId, setSavedEstimateId] = useState<string | null>(null);
 
@@ -348,9 +350,9 @@ export default function Home() {
   useEffect(() => {
     if (!estimate || sent) return; // a sent quote is finished work, not a draft
     try {
-      localStorage.setItem(STORAGE_KEYS.draft, serializeDraft({ estimate, markup, customerName }));
+      localStorage.setItem(STORAGE_KEYS.draft, serializeDraft({ estimate, markup, customerName, requiresMultipleVisits }));
     } catch {}
-  }, [estimate, markup, customerName, sent]);
+  }, [estimate, markup, customerName, requiresMultipleVisits, sent]);
 
   const resumeDraft = () => {
     try {
@@ -359,6 +361,7 @@ export default function Home() {
         setEstimate(d.estimate);
         setMarkup(d.markup);
         setCustomerName(d.customerName);
+        setRequiresMultipleVisits(d.requiresMultipleVisits);
         setSent(false);
         Hx.progress(); // "Moving forward"
       }
@@ -384,6 +387,7 @@ export default function Home() {
     setTranscript('');
     setTextNotes('');
     setAudioBlob(null);
+    setRequiresMultipleVisits(false);
     Hx.progress();
   };
 
@@ -558,12 +562,18 @@ export default function Home() {
     photos.forEach(p => URL.revokeObjectURL(p.preview));
     setPhotos([]); setAudioBlob(null); setTranscript(''); setTextNotes('');
     setEstimate(null); setGenerateError(null); setRecDur(0); setMarkup(30); setCustomerName(''); setSavedEstimateId(null);
+    setRequiresMultipleVisits(false);
     setEditMode(false); setEdit(null); setDiscardArm(false); setSent(false);
   };
 
   const withMarkup = (cost: number) => applyMarkup(cost, markup);
   const subtotal = estimate ? estimateSubtotal(estimate.line_items) : 0;
   const total = withMarkup(subtotal);
+  const reviewTotal = withMarkup(editMode ? editSubtotal : subtotal);
+  const deposit = calculateDeposit(reviewTotal, requiresMultipleVisits, {
+    threshold: Number(rateCard.depositThreshold) || 500,
+    percentage: Number(rateCard.depositPercent) || 50,
+  });
 
   const generatePDF = () => {
     if (!estimate) return;
@@ -1208,6 +1218,8 @@ export default function Home() {
               ['specialtyRate', 'Specialty rate ($/hr) — optional', '95', 'number'],
               ['serviceCallMin', 'Service call minimum ($)', '125', 'number'],
               ['defaultMarkup', 'Default markup (%)', '30', 'number'],
+              ['depositThreshold', 'Deposit threshold ($)', '500', 'number'],
+              ['depositPercent', 'Deposit amount (%)', '50', 'number'],
             ] as const).map(([key, label, ph, type]) => (
               <div key={key} style={{ marginBottom: 18 }}>
                 <Label>{label}</Label>
