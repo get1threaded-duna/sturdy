@@ -962,7 +962,7 @@ export default function Home() {
           <Label>Customer</Label>
           <input type="text" value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Client name — appears on the estimate"
             style={{ width: '100%', background: C.surf, border: `1px solid ${C.border}`, borderRadius: 8, color: C.text, fontSize: 13, fontFamily: F.body, padding: '11px 14px', outline: 'none', boxSizing: 'border-box' as const, transition: 'border-color 0.2s ease' }}
-            onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => { e.target.style.borderColor = C.border; persistCustomerName(); }} />
+            onFocus={e => e.target.style.borderColor = C.blue} onBlur={e => { e.target.style.borderColor = C.border; }} />
         </div>
         <div style={{ marginBottom: 4, animation: `fadeUp ${DUR.standard} ${SPRING.enter} 0.15s both` }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
